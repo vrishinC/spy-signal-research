@@ -1,0 +1,23 @@
+{
+  "coefficient": 2.8525875763310085,
+  "intercept": -0.16406602991879266,
+  "version": 1,
+  "trained_from": "2026-08-05",
+  "trained_through": "2026-12-24",
+  "training_sessions": 100,
+  "validation_sessions": 25,
+  "validation_start": "2026-11-19",
+  "validation_end": "2026-12-24",
+  "validation": {
+    "intraday": {
+      "log_loss": 0.6587732350122489,
+      "brier": 0.17588985068515686,
+      "accuracy": 0.7504973075704781
+    },
+    "historical_prior": {
+      "log_loss": 0.7330559844374998,
+      "brier": 0.2698246240265096,
+      "accuracy": 0.36
+    }
+  }
+}

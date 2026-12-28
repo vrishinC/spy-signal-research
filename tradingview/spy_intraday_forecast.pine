@@ -1,0 +1,77 @@
+//@version=6
+indicator("SPY Intraday Close Forecast", shorttitle="SPY Close Forecast", overlay=false, format=format.percent, precision=1)
+
+// Frozen logistic model from spy_optimization_001, trained through 2026-12-24.
+const float INTERCEPT = -0.16406602991879266
+const float COEFFICIENT = 2.8525875763310085
+const string NEW_YORK = "America/New_York"
+
+float buyThreshold = input.float(65.0, "BUY threshold (%)", minval=50.1, maxval=99.9, step=0.1, group="Candle signals")
+float sellThreshold = input.float(35.0, "SELL threshold (%)", minval=0.1, maxval=49.9, step=0.1, group="Candle signals")
+bool showOptionExits = input.bool(true, "Show call and put exit markers", group="Option exits")
+
+if syminfo.ticker != "SPY" or not chart.is_standard or timeframe.in_seconds() != 300
+    runtime.error("Use a standard 5-minute SPY chart, such as AMEX:SPY.")
+
+// Read the daily session boundary inside the regular-session 5-minute feed.
+// This keeps the session clock independent of the chart's extended-hours setting.
+string regularTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+int sessionClose = request.security(regularTicker, "5", time_close("1D"), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+
+bool firstRegularBar = session.isfirstbar_regular and hour(time, NEW_YORK) == 9 and minute(time, NEW_YORK) == 30
+var float openingSample = na
+var int openingSession = na
+if firstRegularBar and barstate.isconfirmed
+    openingSample := close
+    openingSession := time_tradingday
+
+// Historical predictions use the bar close. The open bar updates as ticks arrive.
+// On a delayed open bar use its opening timestamp when wall time is past the bar.
+int observedAt = time_close
+if barstate.isrealtime and not barstate.isconfirmed
+    observedAt := timenow >= time and timenow < time_close ? timenow : time
+
+bool ready = session.ismarket and openingSession == time_tradingday and not na(openingSample) and observedAt < sessionClose
+float probability = na
+if ready and close > 0 and openingSample > 0
+    float minutesLeft = (sessionClose - observedAt) / 60000.0
+    float signal = 100.0 * math.log(close / openingSample) / math.sqrt(math.max(minutesLeft, 5.0) / 390.0)
+    float logOdds = math.max(-35.0, math.min(35.0, INTERCEPT + COEFFICIENT * signal))
+    probability := 100.0 / (1.0 + math.exp(-logOdds))
+
+// Mark entry into a signal zone at the candle close. Each session starts fresh.
+float previousProbability = time_tradingday == time_tradingday[1] ? probability[1] : na
+bool buySignal = barstate.isconfirmed and not na(probability) and probability >= buyThreshold and (na(previousProbability) or previousProbability < buyThreshold)
+bool sellSignal = barstate.isconfirmed and not na(probability) and probability <= sellThreshold and (na(previousProbability) or previousProbability > sellThreshold)
+
+plotshape(buySignal, title="BUY signal", style=shape.labelup, location=location.belowbar, color=color.rgb(4, 120, 87), text="BUY", textcolor=color.white, size=size.tiny, force_overlay=true)
+plotshape(sellSignal, title="SELL signal", style=shape.labeldown, location=location.abovebar, color=color.rgb(185, 28, 28), text="SELL", textcolor=color.white, size=size.tiny, force_overlay=true)
+
+// Track the directional option implied by the indicator: BUY = long call, SELL = long put.
+// Exit on an opposite signal or at the close of the penultimate regular-session candle.
+var int optionSide = 0
+if firstRegularBar and barstate.isconfirmed
+    optionSide := 0
+bool exitCutoff = session.ismarket and not na(sessionClose) and time_close >= sessionClose - 5 * 60000
+bool exitCall = barstate.isconfirmed and optionSide == 1 and (sellSignal or exitCutoff)
+bool exitPut = barstate.isconfirmed and optionSide == -1 and (buySignal or exitCutoff)
+if barstate.isconfirmed
+    if exitCutoff
+        optionSide := 0
+    else if buySignal
+        optionSide := 1
+    else if sellSignal
+        optionSide := -1
+
+plotshape(showOptionExits and exitCall, title="Sell Call", style=shape.labelup, location=location.belowbar, color=color.rgb(180, 83, 9), text="SELL CALL", textcolor=color.white, size=size.tiny, force_overlay=true)
+plotshape(showOptionExits and exitPut, title="Sell Put", style=shape.labeldown, location=location.abovebar, color=color.rgb(180, 83, 9), text="SELL PUT", textcolor=color.white, size=size.tiny, force_overlay=true)
+
+plot(probability, "P(close above open)", color=color.rgb(139, 92, 246), linewidth=2, style=plot.style_linebr)
+hline(50, "50% reference", color=color.gray, linestyle=hline.style_dotted)
+hline(0, "0% floor", color=color.new(color.gray, 85))
+hline(100, "100% ceiling", color=color.new(color.gray, 85))
+
+// A single TradingView alert can notify on both kinds of confirmed labels.
+if buySignal or sellSignal
+    string side = buySignal ? "BUY" : "SELL"
+    alert(syminfo.ticker + " " + timeframe.period + "m " + side + " | P(close above open): " + str.tostring(probability, "#.0") + "% | Close: " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)

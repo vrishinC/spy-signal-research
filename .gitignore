@@ -1,0 +1,9 @@
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+tradingview/results/
+results/
+data/
