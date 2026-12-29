@@ -1,0 +1,127 @@
+{
+  "probability_model": {
+    "estimator": null,
+    "constant": 0.5373754152823921,
+    "features": [],
+    "sigmoid": null
+  },
+  "specification": {
+    "frozen_at_utc": "2026-12-25T00:55:02.457412+00:00",
+    "selected_arm": "prior",
+    "choice": {
+      "spec": null,
+      "method": "raw",
+      "prior_rows": null,
+      "inner_log_loss": 0.6921633820365605
+    },
+    "all_inner_choices": {
+      "prior": {
+        "spec": null,
+        "method": "raw",
+        "prior_rows": null,
+        "inner_log_loss": 0.6921633820365605
+      },
+      "prior_recent": {
+        "spec": null,
+        "method": "raw",
+        "prior_rows": 84,
+        "inner_log_loss": 0.707222713293446
+      },
+      "logistic_price_raw": {
+        "spec": {
+          "family": "logistic",
+          "input": "price",
+          "parameter": "C",
+          "value": 0.01,
+          "id": "logistic_price_C0.01"
+        },
+        "method": "raw",
+        "inner_log_loss": 0.6953188323087333
+      },
+      "logistic_price_sigmoid": {
+        "spec": {
+          "family": "logistic",
+          "input": "price",
+          "parameter": "C",
+          "value": 1.0,
+          "id": "logistic_price_C1.0"
+        },
+        "method": "sigmoid",
+        "inner_log_loss": 0.7072227125203011
+      },
+      "logistic_price_options_raw": {
+        "spec": {
+          "family": "logistic",
+          "input": "price_options",
+          "parameter": "C",
+          "value": 0.01,
+          "id": "logistic_price_options_C0.01"
+        },
+        "method": "raw",
+        "inner_log_loss": 0.6970912301558475
+      },
+      "logistic_price_options_sigmoid": {
+        "spec": {
+          "family": "logistic",
+          "input": "price_options",
+          "parameter": "C",
+          "value": 0.01,
+          "id": "logistic_price_options_C0.01"
+        },
+        "method": "sigmoid",
+        "inner_log_loss": 0.7076027914405131
+      },
+      "boosting_price_raw": {
+        "spec": {
+          "family": "boosting",
+          "input": "price",
+          "parameter": "depth",
+          "value": 2,
+          "id": "boosting_price_depth2"
+        },
+        "method": "raw",
+        "inner_log_loss": 0.6942345798252895
+      },
+      "boosting_price_sigmoid": {
+        "spec": {
+          "family": "boosting",
+          "input": "price",
+          "parameter": "depth",
+          "value": 1,
+          "id": "boosting_price_depth1"
+        },
+        "method": "sigmoid",
+        "inner_log_loss": 0.707592365402062
+      },
+      "boosting_price_options_raw": {
+        "spec": {
+          "family": "boosting",
+          "input": "price_options",
+          "parameter": "depth",
+          "value": 2,
+          "id": "boosting_price_options_depth2"
+        },
+        "method": "raw",
+        "inner_log_loss": 0.6943228271409033
+      },
+      "boosting_price_options_sigmoid": {
+        "spec": {
+          "family": "boosting",
+          "input": "price_options",
+          "parameter": "depth",
+          "value": 1,
+          "id": "boosting_price_options_depth1"
+        },
+        "method": "sigmoid",
+        "inner_log_loss": 0.7075512259402522
+      }
+    },
+    "selection_basis": "Final purged inner walk-forward scores on all available history; no pooled outer ranking",
+    "training_feature_end": "2026-12-22 00:00:00",
+    "training_label_end": "2026-12-23 00:00:00",
+    "requires_new_data_after_freeze": true,
+    "stale_input_forecast_emitted": false,
+    "features": [],
+    "calibration": null
+  }
+}

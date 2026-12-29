@@ -1,0 +1,33 @@
+symbol: SPY
+seed: 42
+holdout_fraction: 0.2
+refit_sessions: 21
+target: open_to_close
+pattern_lookback: 40
+swing_confirmation: 3
+pattern_tolerance: 0.015
+one_way_cost_bps: 2.0
+slippage_bps: 1.0
+commission_bps: 0.0
+bootstrap_draws: 2000
+threshold_candidates:
+- 0.5
+- 0.55
+- 0.6
+context: {}
+exchange_calendar: NYSE
+price_start: '2021-01-01'
+price_end: '2026-12-23'
+holdout_start_date: '2026-01-02'
+options_feature_columns:
+- atm_iv_30
+- put_call_skew_25d
+- iv_term_10_60
+- iv_change_5
+- iv_minus_realized
+option_lag_sessions: 1
+price_options_comparison: true
+comparison_groups:
+- A_baseline
+- G_price_options
+- D_options

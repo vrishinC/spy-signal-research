@@ -1,0 +1,66 @@
+{
+  "dataset": "synthetic_demo",
+  "target": "next_session_open_to_close_up",
+  "rows": 1200,
+  "development_rows": 959,
+  "holdout_rows": 240,
+  "holdout_start": "2021-11-12",
+  "holdout_end": "2022-10-13",
+  "refit_every_sessions": 21,
+  "one_way_cost_bps": 2,
+  "models": {
+    "base_rate": {
+      "accuracy": 0.475,
+      "balanced_accuracy": 0.47843600250017365,
+      "roc_auc": 0.4180151399402737,
+      "brier": 0.250835102945925,
+      "log_loss": 0.6948178869957097
+    },
+    "price_only": {
+      "chosen_model": "logistic",
+      "dev_cv_log_loss": {
+        "logistic": 0.7047023062194504,
+        "random_forest": 0.7124773944796099,
+        "gradient_boosting": 0.774578755690486
+      },
+      "accuracy": 0.49166666666666664,
+      "balanced_accuracy": 0.49225640669490933,
+      "roc_auc": 0.4769775678866588,
+      "brier": 0.25608690294036685,
+      "log_loss": 0.7055270508499267,
+      "underlying_proxy": {
+        "cumulative_return": -0.16687421146028902,
+        "max_drawdown": -0.18087328908505973,
+        "annualized_sharpe_zero_rf": -1.8335179991678734,
+        "trade_days": 99,
+        "test_days": 240
+      }
+    },
+    "price_plus_options": {
+      "chosen_model": "random_forest",
+      "dev_cv_log_loss": {
+        "logistic": 0.6941810997030816,
+        "random_forest": 0.691968434772877,
+        "gradient_boosting": 0.7519970081064022
+      },
+      "accuracy": 0.5791666666666667,
+      "balanced_accuracy": 0.5797277588721439,
+      "roc_auc": 0.5521911243836377,
+      "brier": 0.24915693990530977,
+      "log_loss": 0.6918552084244491,
+      "underlying_proxy": {
+        "cumulative_return": 0.20914222132295723,
+        "max_drawdown": -0.06650784267943788,
+        "annualized_sharpe_zero_rf": 1.6025044623583542,
+        "trade_days": 155,
+        "test_days": 240
+      }
+    }
+  },
+  "options_delta_log_loss": -0.013671842425477587,
+  "latest_research_forecast": {
+    "feature_date": "2022-10-14",
+    "probability_up": 0.37717537392681877,
+    "note": "Next session direction; not option return or advice."
+  }
+}

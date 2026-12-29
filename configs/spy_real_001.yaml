@@ -1,0 +1,20 @@
+symbol: SPY
+seed: 42
+holdout_fraction: 0.2
+refit_sessions: 21
+target: open_to_close
+pattern_lookback: 40
+swing_confirmation: 3
+pattern_tolerance: 0.015
+one_way_cost_bps: 2.0
+slippage_bps: 1.0
+commission_bps: 0.0
+bootstrap_draws: 2000
+threshold_candidates:
+- 0.5
+- 0.55
+- 0.6
+context: {}
+exchange_calendar: NYSE
+price_start: '2015-01-01'
+price_end: '2025-12-31'

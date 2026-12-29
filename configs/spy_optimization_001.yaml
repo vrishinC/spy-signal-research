@@ -1,0 +1,51 @@
+symbol: SPY
+seed: 42
+target: open_to_close
+pattern_lookback: 40
+swing_confirmation: 3
+pattern_tolerance: 0.015
+one_way_cost_bps: 2.0
+slippage_bps: 1.0
+commission_bps: 0.0
+threshold_candidates:
+- 0.5
+- 0.55
+- 0.6
+context: {}
+exchange_calendar: NYSE
+price_start: '2021-01-01'
+price_end: '2026-12-23'
+options_feature_columns:
+- atm_iv_30
+- put_call_skew_25d
+- iv_term_10_60
+- iv_change_5
+- iv_minus_realized
+option_lag_sessions: 1
+price_options_comparison: true
+comparison_groups:
+- A_baseline
+- G_price_options
+optimization:
+  outer_splits: 5
+  outer_test_rows: 126
+  inner_splits: 3
+  inner_test_rows: 63
+  calibration_rows: 84
+  calibration_folds: 3
+  refit_rows: 21
+  min_base_rows: 100
+  bootstrap_draws: 2000
+  logistic_C:
+  - 0.01
+  - 0.1
+  - 1.0
+  boosting_depths:
+  - 1
+  - 2
+  - 3
+  boosting_trees: 80
+  boosting_learning_rate: 0.03
+  boosting_min_child: 40
+  boosting_reg_lambda: 10.0
+  sigmoid_slope_l2: 1.0
