@@ -8,7 +8,8 @@ import tempfile
 from pathlib import Path
 
 import pandas as pd
-from direction_model import price_features, read_prices
+from direction_model import read_prices
+from .inference import inference_frame
 
 from .chart_patterns import patterns
 from .data_loader import validate_sessions
@@ -89,7 +90,7 @@ def issue(rows, snapshot, context, root=DATA):
         model = service.bundle["probability_model"]
         effects = {}
         if model.get("estimator") is not None:
-            feat = price_features(p)[model["features"]]
+            feat = inference_frame(p, service.bundle, cutoff)
             last = feat.tail(1)
             for c in feat:
                 effects[c] = float(

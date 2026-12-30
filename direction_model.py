@@ -71,17 +71,52 @@ def price_features(p):
     return f.replace([np.inf, -np.inf], np.nan)
 
 
-def eligible_chain(path, p):
-    """One normalized, finite, liquid contract universe for all chain features."""
+def _validate_option_times(d, cutoff):
+    """A date-only export is retrospective. Timed rows must prove availability."""
+    fields = ["observed", "published", "retrieved", "available"]
+    if cutoff is None and not set(fields).intersection(d):
+        return
+    if not set(fields).issubset(d):
+        raise ValueError("Require observed, published, retrieved and available option timestamps")
+
+    def instant(value):
+        value = pd.Timestamp(value)
+        if pd.isna(value) or value.tzinfo is None:
+            raise ValueError("Option timestamps require timezones")
+        return value.tz_convert("UTC")
+
+    for field in fields:
+        d[field] = pd.to_datetime(d[field].map(instant), utc=True)
+    session = d.observed.dt.tz_convert("America/New_York").dt.tz_localize(None).dt.normalize()
+    if not (session.eq(d.date) & d.observed.le(d.published) &
+            d.published.le(d.retrieved) & d.retrieved.le(d.available)).all():
+        raise ValueError("Option timestamp or session mismatch")
+    # This pipeline pairs a day-end book with the closing underlying print.
+    # Mid-session snapshots need a separate timestamp-matched spot.
+    if not d.empty:
+        import pandas_market_calendars as mcal
+        schedule = mcal.get_calendar("NYSE").schedule(d.date.min(), d.date.max())
+        if not d.observed.eq(d.date.map(schedule.market_close)).all():
+            raise ValueError("Expected an exchange-close option observation")
+    if cutoff is not None and d.available.gt(instant(cutoff)).any():
+        raise ValueError("Options unavailable at cutoff")
+
+
+def normalized_chain(path, p, *, cutoff=None):
+    """Standard, as-traded strikes at all tenors. Never infer adjusted deliverables."""
     d = pd.read_csv(path)
     d.columns = d.columns.str.strip().str.lower()
     req = {"date", "expiration", "strike", "type", "bid", "ask", "volume", "iv", "delta"}
     if not req.issubset(d):
         raise ValueError(f"Chain missing: {sorted(req - set(d))}")
     for col in ["date", "expiration"]:
-        d[col] = pd.to_datetime(d[col], errors="raise").dt.normalize()
+        dates = pd.to_datetime(d[col], errors="raise")
+        if dates.isna().any() or dates.dt.tz is not None or not dates.equals(dates.dt.normalize()):
+            raise ValueError("Expected exchange dates for options, not quote timestamps")
+        d[col] = dates
+    _validate_option_times(d, cutoff)
     d["type"] = d.type.astype(str).str.strip().str.lower().replace({"c":"call", "p":"put"})
-    for col in ["strike", "bid", "ask", "volume", "iv", "delta", "gamma", "transaction_count"]:
+    for col in ["strike", "bid", "ask", "volume", "iv", "delta", "gamma", "transaction_count", "open_interest"]:
         if col not in d:
             continue
         d[col] = pd.to_numeric(d[col], errors="coerce")
@@ -89,22 +124,55 @@ def eligible_chain(path, p):
     if d.duplicated(["date","expiration","strike","type"]).any():
         raise ValueError("Duplicate option series for a session; supply one consistent snapshot.")
     d["dte"] = (d.expiration - d.date).dt.days
-    d["spot"] = d.date.map(p.close)
+    if "unadjusted_close" not in p and (
+        "adjusted_close" in p or "adj_close" in p or
+        ("price_basis" in p and not p.price_basis.isin(["raw", "unadjusted", "as_traded"]).all())
+    ):
+        raise ValueError("Adjusted prices require unadjusted_close for options")
+    raw = pd.to_numeric(p.get("unadjusted_close", p.close), errors="raise")
+    if not (np.isfinite(raw) & raw.gt(0)).all():
+        raise ValueError("Invalid unadjusted spot")
+    d["spot"] = d.date.map(raw)
+    if "underlying_close" in d:
+        matched = d.spot.notna()
+        reported = pd.to_numeric(d.loc[matched,"underlying_close"], errors="raise")
+        if not np.allclose(reported, d.loc[matched,"spot"], rtol=0, atol=1e-8):
+            raise ValueError("Chain underlying_close disagrees with as-traded spot")
+    for field in ["adjusted", "is_adjusted", "non_standard"]:
+        if field in d and not d[field].astype(str).str.lower().isin(["false", "0"]).all():
+            raise ValueError("Unsupported adjusted option contract")
+    for field in ["multiplier", "contract_multiplier", "shares_per_contract"]:
+        if field in d and not pd.to_numeric(d[field], errors="raise").eq(100).all():
+            raise ValueError("Unsupported contract multiplier")
+    if "strike_basis" in d and not d.strike_basis.isin(["raw", "unadjusted", "as_traded"]).all():
+        raise ValueError("Unsupported strike basis")
+    if "ticker" in d:
+        occ = d.ticker.astype(str).str.extract(r"^(?:O:)?SPY *(\d{6})([CP])(\d{8})$")
+        if not (occ[0].eq(d.expiration.dt.strftime("%y%m%d")) &
+                occ[1].eq(d.type.map({"put": "P", "call": "C"})) &
+                np.isclose(pd.to_numeric(occ[2]) / 1000, d.strike, rtol=0, atol=1e-9)).all():
+            raise ValueError("SPY option ticker disagrees with expiry, side or strike")
     d["mid"] = (d.bid + d.ask) / 2
     d["rel_spread"] = (d.ask - d.bid) / d.mid
     d = d[(d.type.isin(["call","put"])) & d.spot.notna() &
-          d.dte.between(7, 90) & (d.strike > 0) & (d.bid > 0) &
+          d.dte.ge(0) & (d.strike > 0) & (d.bid > 0) &
           (d.ask >= d.bid) & (d.rel_spread <= .5) &
           d.iv.between(.001, 5) & d.delta.between(-1, 1) & (d.volume >= 0) &
           (((d.type == "call") & (d.delta >= 0)) |
            ((d.type == "put") & (d.delta <= 0)))].copy()
-    for col in ["gamma", "transaction_count"]:
+    for col in ["gamma", "transaction_count", "open_interest"]:
         if col in d:
             # Invalid optional measures are missing, not zero activity.
             d[col] = d[col].where(d[col] >= 0)
     d["moneyness_gap"] = (d.strike / d.spot - 1).abs()
 
     return d
+
+
+def eligible_chain(path, p):
+    """Keep the original 7–90 DTE study universe after shared validation."""
+    d = normalized_chain(path, p)
+    return d.loc[d.dte.between(7, 90)].copy()
 
 
 def chain_features(path, p, *, eligible=None):

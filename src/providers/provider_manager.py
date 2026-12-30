@@ -22,7 +22,12 @@ class ProviderManager:
                 rows = self.providers[name].fetch(kind, **params)
                 if not rows:
                     raise Unavailable("no observations")
+                seen = set()
                 for row in rows:
+                    identity = (row["symbol"], row["precision"], row["observed"])
+                    if identity in seen:
+                        raise Unavailable("duplicate observation")
+                    seen.add(identity)
                     v = row["values"]
                     if any(
                         isinstance(x, float) and not math.isfinite(x)
@@ -41,7 +46,22 @@ class ProviderManager:
                             raise ValueError()
                         from datetime import date
 
-                        date.fromisoformat(v["expiration"])
+                        expiry = date.fromisoformat(v["expiration"])
+                        expected = (
+                            params.get("symbol", "SPY")
+                            + expiry.strftime("%y%m%d")
+                            + v["side"][0].upper()
+                            + f"{round(v['strike'] * 1000):08d}"
+                        )
+                        if row["symbol"] != expected:
+                            row["validation"] = "contract identity mismatch"
+                        if v.get("spot") is None or float(v["spot"]) <= 0:
+                            raise Unavailable("invalid underlying spot")
+                        if any(
+                            v.get(k) is not None and float(v[k]) < 0
+                            for k in ("volume", "oi", "iv")
+                        ):
+                            row["validation"] = "negative option field"
                     if kind == "quote" and not float(v["last"]) > 0:
                         raise ValueError()
                     if (

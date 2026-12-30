@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 import pandas_market_calendars as mcal
 
-from direction_model import PRICE, price_features, read_prices
+from direction_model import read_prices
+from .inference import inference_frame
 from .data_loader import validate_sessions
 from .nexus_live import LiveDataError, parse_daily, parse_intraday
 from .optimize import predict_bundle
@@ -86,18 +87,15 @@ def next_session(feature_date, now):
     return date, following.iloc[0].market_open, following.iloc[0].market_close
 
 
-def make_forecast(prices, bundle, model_sha, now, log_path):
+def make_forecast(prices, bundle, model_sha, now, log_path, *, chain=None):
+    now = utc_time(now)
     spec = bundle['specification']; model = bundle['probability_model']
     feature_date = prices.index[-1]; frozen = utc_time(spec['frozen_at_utc'])
     if now<frozen:raise LiveDataError('System clock precedes the saved model freeze.')
     if feature_date<=pd.Timestamp(spec['training_label_end']):
         raise LiveDataError('Waiting for a completed daily input after the model training labels.')
     columns = model['features']
-    if any(c not in PRICE for c in columns):
-        raise LiveDataError('This frozen model needs additional live features. Fresh historical options inputs must be supplied before prediction.')
-    features = price_features(prices).iloc[[-1]]
-    if columns and (features[columns].isna().any().any() or not np.isfinite(features[columns].to_numpy()).all()):
-        raise LiveDataError('Insufficient complete daily price features for this model.')
+    features = inference_frame(prices, bundle, now, chain).tail(1)
     probability = float(predict_bundle(model,features)[0])
     if not np.isfinite(probability) or not 0 <= probability <= 1:
         raise LiveDataError('The saved model returned an invalid probability.')
@@ -107,6 +105,10 @@ def make_forecast(prices, bundle, model_sha, now, log_path):
     if feature_schedule.empty:raise LiveDataError('Forecast input is not an exchange session.')
     input_close=feature_schedule.iloc[0].market_close
     row={c:float(prices.iloc[-1][c]) for c in ['open','high','low','close','volume']}
+    if input_close > now:
+        raise LiveDataError('Cannot forecast from an unfinished session.')
+    if columns:
+        row.update(features.iloc[0].to_dict())
     fingerprint=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
     preopen = now<opened
     after_freeze = input_close>frozen

@@ -1,5 +1,7 @@
 """Robinhood market data. No brokerage or account methods."""
 
+from math import isfinite
+
 import pandas as pd
 import pandas_market_calendars as mcal
 
@@ -95,6 +97,13 @@ class RobinhoodProvider(BaseProvider):
                         raise ValueError()
                     t = schedule.loc[str(t.date()), "market_close"]
                 elif interval == "5minute":
+                    day = schedule.loc[str(t.tz_convert("America/New_York").date())]
+                    if not (
+                        day.market_open <= t < day.market_close
+                        and (t - day.market_open) % pd.Timedelta(minutes=5)
+                        == pd.Timedelta(0)
+                    ):
+                        raise Unavailable("bar outside regular exchange grid")
                     if t + pd.Timedelta(minutes=5) > r:
                         continue
                 elif interval != "day":
@@ -155,20 +164,8 @@ class RobinhoodProvider(BaseProvider):
                 )
             ]
         if kind == "book":
-            results, r = self.data("equity_price_book", "books", symbols=[symbol])
-            (x,) = results
-            if x["symbol"] != symbol:
-                raise ValueError()
-            return [
-                obs(
-                    x["updated_at"],
-                    r,
-                    dict(
-                        bid=float(x["bids"][0]["price"]),
-                        ask=float(x["asks"][0]["price"]),
-                    ),
-                )
-            ]
+            raw, r = self.invoke("get_equity_price_book", {"symbols": [symbol]})
+            return [parse_book(raw, symbol, r)]
         if kind == "fundamentals":
             results, r = self.data(
                 "equity_fundamentals", symbols=[symbol], bounds="regular"
@@ -292,3 +289,47 @@ class RobinhoodProvider(BaseProvider):
             self.health["missing_quotes"] = len(instruments) - len(rows)
             return rows
         raise Unavailable("unsupported capability")
+
+
+def parse_book(raw, symbol, retrieved):
+    """Preserve failure categories without logging vendor response or account data."""
+    try:
+        data = raw["structuredContent"]["data"]
+        if data.get("restricted") or data.get("not_found"):
+            raise Unavailable("book restricted or not found")
+        if data.get("next") or data.get("next_end_time"):
+            raise Unavailable("partial price book")
+        books = data["books"]
+        if not books:
+            raise Unavailable("book unavailable")
+        if len(books) != 1 or books[0]["symbol"] != symbol:
+            raise Unavailable("book symbol or cardinality mismatch")
+        book = books[0]
+        t = stamp(book["updated_at"])
+        if t > stamp(retrieved):
+            raise Unavailable("book timestamp after receipt")
+        levels = {}
+        for side, select in (("bids", max), ("asks", min)):
+            prices = [float(item["price"]) for item in book[side]]
+            if not prices:
+                raise Unavailable("book missing " + side)
+            if any(not isfinite(x) or x <= 0 for x in prices):
+                raise Unavailable("invalid book price")
+            levels[side[:-1]] = select(prices)
+        status = (
+            "valid" if levels["bid"] <= levels["ask"] else "crossed or invalid book"
+        )
+        return observation(
+            "robinhood",
+            "book",
+            symbol,
+            t,
+            retrieved,
+            "as traded",
+            "unknown",
+            levels,
+            ttl=120,
+            status=status,
+        )
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        raise Unavailable("book schema or timestamp invalid") from None

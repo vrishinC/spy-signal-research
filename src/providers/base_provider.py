@@ -53,15 +53,19 @@ def observation(
     ttl=None,
     precision="instant",
     status="valid",
+    published=None,
 ):
     t, r = stamp(at), stamp(retrieved)
-    if not symbol or t > r:
+    publication = stamp(published) if published is not None else None
+    if not symbol or t > r or (publication is not None and not t <= publication <= r):
         raise ValueError("bad observation")
     return dict(
         provider=provider,
         kind=kind,
         symbol=symbol,
         observed=t.isoformat(),
+        published=publication.isoformat() if publication is not None else None,
+        ingested=r.isoformat(),
         available=r.isoformat(),
         availability_basis="first observed by collector",
         retrieved=r.isoformat(),
@@ -82,6 +86,8 @@ def fresh(row, cutoff):
     return (
         row["validation"] == "valid"
         and stamp(row["observed"])
+        <= stamp(row.get("published") or row["observed"])
+        <= stamp(row.get("ingested", row["retrieved"]))
         <= stamp(row["available"])
         <= stamp(row["retrieved"])
         <= t

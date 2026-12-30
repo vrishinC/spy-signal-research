@@ -12,6 +12,13 @@ def build(prices,chain=None,vix=None,config=None):
     config=config or {}
     calendar=config.get('exchange_calendar')
     p=load_prices(prices,calendar,config.get('price_start'),config.get('price_end'))
+    return build_frame(p, chain, vix, config)
+
+
+def build_frame(p, chain=None, vix=None, config=None):
+    """Common historical and live transformations on validated sessions."""
+    config=config or {}
+    calendar=config.get("exchange_calendar")
     base=price_features(p)
     if config.get('target','open_to_close')=='close_to_close':
         base['next_return']=p.close.shift(-1)/p.close-1

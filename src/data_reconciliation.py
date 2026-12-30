@@ -37,9 +37,14 @@ def compare(rows, cutoff):
             if s != expected:
                 issues.append(
                     dict(
-                        provider=p, kind=k, symbol=s, issue="contract identity mismatch"
+                        provider=p,
+                        kind=k,
+                        symbol=s,
+                        time=t,
+                        issue="contract identity mismatch",
                     )
                 )
+                continue
 
         def flag(issue, **extra):
             issues.append(
@@ -48,7 +53,8 @@ def compare(rows, cutoff):
 
         required = {
             "equity": "open high low close volume",
-            "quote": "bid ask",
+            "quote": "last",
+            "book": "bid ask",
             "chain": "bid ask iv strike expiration side",
             "option_history": "open close volume",
         }.get(k, "").split()
@@ -63,7 +69,14 @@ def compare(rows, cutoff):
             )
             continue
         if "unknown" in (session, b, precision):
-            flag("unknown conventions")
+            flag(
+                "unknown conventions",
+                fields=[
+                    field
+                    for field in ("session", "basis", "precision")
+                    if row[field] == "unknown"
+                ],
+            )
             continue
         key = (k, s, stamp(t), session, precision)
         if p in groups[key]:

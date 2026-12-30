@@ -21,7 +21,7 @@ R = "robinhood"
 def options(rows, t):
     groups = {}
     for x in rows:
-        if x["kind"] != "chain":
+        if x["kind"] != "chain" or x["validation"] not in ("valid", "unverified book"):
             continue
         v = x["values"]
         groups.setdefault((x["provider"], v["expiration"]), []).append(x)
@@ -48,9 +48,14 @@ def options(rows, t):
             x["values"]
             for x in items
             if fresh(x, t)
+            and x["values"].get("iv") is not None
+            and x["values"]["iv"] > 0
             and x["values"].get("bid")
             and x["values"].get("ask")
             and x["values"].get("spot_time")
+            and 0 < x["values"]["bid"] <= x["values"]["ask"]
+            and stamp(x["values"]["spot_time"]) <= t
+            and (t - stamp(x["values"]["spot_time"])).total_seconds() <= 120
             and abs(
                 (stamp(x["values"]["spot_time"]) - stamp(x["observed"])).total_seconds()
             )
@@ -282,8 +287,10 @@ def pending_settlement(completed, root=DATA):
     earliest = (date.fromisoformat(completed) - timedelta(days=480)).isoformat()
     return any(
         earliest <= path.stem <= completed
-        and any(not (root / folder / path.name).exists()
-                for folder in ("outcomes", "simulation_inputs"))
+        and any(
+            not (root / folder / path.name).exists()
+            for folder in ("outcomes", "simulation_inputs")
+        )
         for path in (root / "forecasts").glob("*.json")
     )
 
