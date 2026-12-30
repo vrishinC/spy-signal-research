@@ -539,6 +539,22 @@ def paper(root):
 
 def health(root, report):
     st.subheader("Provider and system checks")
+    power = load(root / "operations/power.json")
+    if power.get("error"):
+        st.error("Idle sleep protection failed. Check the managed worker.")
+    elif power.get("until"):
+        st.write("Idle sleep protection scheduled through", power["until"])
+    recovery = load(root / "operations/recovery.json")
+    if recovery:
+        st.caption(f"Service check at {recovery['at']}")
+        if not recovery.get("healthy"):
+            st.warning("Service check incomplete. Review the recorded checks below.")
+        elif recovery.get("reboot_verified"):
+            st.success("Verified after reboot. Each role has one running process.")
+        else:
+            st.info("Services verified on the original boot. Awaiting a new boot.")
+        with st.expander("Service checks"):
+            st.json(recovery.get("checks", {}))
     collector = load(root / "operations/collector.json")
     if collector:
         st.write(

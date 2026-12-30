@@ -6,7 +6,7 @@
 | BLOCKED | The first prospective assessment requires 252 future sessions. Check coverage, calibration, paired loss and risk before any decision. No deployment promotion is enabled. |
 | BLOCKED | Original rejected price-book payloads were not retained. Capture categorized diagnostics on recurrence. Unknown session attribution remains a warning. |
 | BLOCKED | Obtain authorized histories for short-dated options, open interest, full deliverables, economic vintages, rates, dollar index, VVIX and futures. No additional subscription was purchased. |
-| MONITOR | All three launchd jobs started and recovered after restart. Keep the Mac awake to avoid additional gaps and check login startup after the next reboot. |
+| MONITOR | All three launchd jobs started and recovered after restart. Weekday wake and exchange-aware sleep prevention are installed. Check the saved reboot receipt and monitor session coverage. |
 | COMPLETED | The upgraded dashboard owns localhost port 8501 and reads the same runtime as both workers. |
 | NOT VERIFIED | Check settlement of an eligible prospective forecast. The December 30 issue predates eligibility. Check intraday provider equivalence, realistic spread and depth histories, and the inactive options and combined strategy signals. |
 | NOT VERIFIED | Remote CI, assistive technology review, always-on hosting and external delivery. All alerts are local. |

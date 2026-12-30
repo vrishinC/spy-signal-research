@@ -179,6 +179,10 @@ def status():
                 "pid"
             )
             report[name] = state
+    for name in ("power", "recovery"):
+        path = data / "operations" / (name + ".json")
+        if path.is_file():
+            report[name] = json.loads(path.read_text())
     report["persisted"] = evidence(data)
     print(json.dumps(report, indent=2))
 

@@ -393,10 +393,15 @@ def watch(source, paper, once=False):
             raise SystemExit("A shadow worker already owns this checkout")
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: STOP.set())
+        from .mac_runtime import managed_mac
+
+        mac = managed_mac(CONTROL) if not once else None
         request = CONTROL / "stop"
         request.unlink(missing_ok=True)
         while not STOP.is_set() and not request.exists():
             try:
+                if mac:
+                    mac.prepare()
                 status = tick(source, paper, once)
                 log.info(json.dumps(status))
                 if once:
@@ -412,7 +417,14 @@ def watch(source, paper, once=False):
             t = now()
             deadline = t.floor("5min") + pd.Timedelta("5min 10s")
             while not STOP.is_set() and not request.exists() and now() < deadline:
+                if mac and (deadline - now()).total_seconds() > 30:
+                    try:
+                        mac.audit()
+                    except OSError as exc:
+                        log.warning("Health record unavailable %s", type(exc).__name__)
                 STOP.wait(2)
+        if mac:
+            mac.release()
 
 
 def main():

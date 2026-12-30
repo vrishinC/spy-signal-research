@@ -10,7 +10,15 @@ Open [the local dashboard](http://localhost:8501) and use **Overview**, **System
 | local.optionssignal.shadow | One scheduler for the experimental daily forecast, intraday decisions and local paper ledger |
 | local.optionssignal.dashboard | Streamlit on localhost port 8501 |
 
-Each job starts on user login and is configured for restart after an unsuccessful exit with a 60-second throttle. A user LaunchAgent needs a logged-in session. Keep the Mac awake with the lid open and network available for continuous coverage. Power settings are unchanged. After wake, the scheduler resumes with current data. Never recreate missed forecasts or simulated fills.
+Each job starts on user login and is configured for restart after an unsuccessful exit with a 60-second throttle. A user LaunchAgent needs a logged-in session. Keep the lid open, power connected and network available for continuous coverage. After wake, the scheduler resumes with current data. Never recreate missed forecasts or simulated fills.
+
+### Automatic wake and reboot checks
+
+On this Mac, `pmset -g sched` shows a repeating weekday wake at 08:30 local time. The Mac was set to Eastern time at installation. Wake alone cannot start a powered-off computer, unlock FileVault or sign in a user. A weekday holiday can still wake the computer briefly. If the system time zone changes, review the wake time. The repeating wake occupies the macOS repeating power schedule. Before removing it, check that no other scheduled repeating event would be affected by `sudo pmset repeat cancel`.
+
+The locked worker uses a single child process, `caffeinate -i`, to prevent idle system sleep from one hour before the NYSE open through 35 minutes after close. It allows the display to sleep. This covers normal and short sessions and respects market holidays. The assertion times out and is tied to the worker PID. The worker recreates it after login or restart during that window. Manual sleep, lid closure, a flat battery or logout still interrupt jobs.
+
+See **System & Alerts** or `make status`. Under `data/market_research/operations`, power.json records the assertion and expiry. Recovery checks compare the kernel boot session against original_boot.json, confirm one launchd-owned process per role, match heartbeat PIDs and locks, check the selected shadow model and reconciled ledger status, and probe the dashboard listener and health endpoint. In session they also verify the macOS idle-sleep assertion. The latest result appears in recovery.json. Only a different boot with all checks passing creates a receipt in reboots/. Check timestamps and live PIDs before relying on a saved result.
 
 ### Controls from the linked checkout
 
