@@ -1,5 +1,7 @@
 # Installation
 
+For the deployed Mac, follow [managed operations](DEPLOYMENT.md). These instructions apply to a fresh development checkout.
+
 Use macOS or Linux with Python 3.13, Git and Make. From the checkout root run
 
 ```sh

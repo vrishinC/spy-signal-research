@@ -11,6 +11,8 @@
 
 ## Operational evidence
 
+The following describes the December 29 audit. See [December 30 service verification](SERVICE_CUTOVER.md) for the subsequent launchd and dashboard changes.
+
 The installed collector and Streamlit listener at port 8501 use the other installation. The new dashboard passed all 15 page render checks in Streamlit AppTest. It has not replaced that listener. The new worker mirrored a collector snapshot, recorded a missing-data abstention, produced alerts and a local report, and backed up the available forecast journal. A generated plist passed syntax validation, but launchd stalled while Python opened the environment. The new job was unloaded. The foreground observer acquired its lock, exited successfully on make stop and wrote a fresh heartbeat after restart. This verifies session operation only.
 
 The selected shadow experiment `8bd47704fae044d9a12162bc51b17344` trained through December 23 on 1,451 complete training labels. It uses a fixed price, RSI, breakout and flag logistic specification distinct from the candidate benchmark comparison. A previous local fit remains preserved. The observer uses the original collector as its daily source. A snapshot at 00:52 UTC December 30 still lacked the December 29 SPY daily close from both providers. An intraday close cannot supply this input. Only feature sessions closing after registration can count toward the prospective assessment. The worker was started in shadow mode with simulated execution disabled. No candidate entered operational forecasting.

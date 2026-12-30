@@ -1,5 +1,6 @@
 """Run: streamlit run dashboard.py -- --run runs/quant_demo"""
 import argparse
+import os
 import sys
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import streamlit as st
 
 
 def main():
-    parser=argparse.ArgumentParser(); parser.add_argument('--run',default='runs/quant_demo'); args,_=parser.parse_known_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--run',default=os.getenv('OPTIONSSIGNAL_EXPERIMENT', 'runs/quant_demo')); args,_=parser.parse_known_args()
     st.set_page_config(page_title='OptionsSignal | SPY research',layout='wide')
     from src.research_dashboard import navigation
     if navigation(experiment=any(x == '--run' or x.startswith('--run=') for x in sys.argv[1:])): return

@@ -1,25 +1,44 @@
 # Running OptionsSignal
 
-| Mode | Entry point | State |
-| --- | --- | --- |
-| Development | make test or make demo | Temporary fixtures or fresh runs directory |
-| Historical research | make experiment and make backtest | New candidate ID or dedicated replay folder |
-| Shadow | make shadow | Selected candidate and immutable decisions, no ledger ticks |
-| Paper | make paper | Same observation loop plus separate SQLite paper ledger |
+## Managed macOS installation
 
-Use one daily collector. Check the existing job on macOS with `launchctl print "gui/$(id -u)/local.optionssignal.collector"` and confirm its working directory. The observer consumes the directory containing latest.json. With the existing installation, use the following commands from this checkout.
+Open [the local dashboard](http://localhost:8501) and use **Overview**, **System & Alerts** and **Paper Risk**. The app reads saved data. Closing the browser does not stop the jobs. On this Mac the private runtime lives under `~/Library/Application Support/OptionsSignal` and includes its own Python 3.13 environment, code, models, data and logs. The checkout and the earlier Downloads copy are separate. Do not start a worker from either copy.
 
-```sh
-export SOURCE="$HOME/Downloads/options-direction-ml/data/market_research"
-make status
-make report SOURCE="$SOURCE"
-make shadow SOURCE="$SOURCE"
-```
+| User LaunchAgent | Owns |
+| --- | --- |
+| local.optionssignal.collector | Post-close data, retries, static forecast and settlement |
+| local.optionssignal.shadow | One scheduler for the experimental daily forecast, intraday decisions and local paper ledger |
+| local.optionssignal.dashboard | Streamlit on localhost port 8501 |
 
-The final command stays in the foreground. Start only when the worker is stopped. On a new machine the observer needs a candidate. Run `make train PRICES=/path/to/prices.csv`, review the printed experiment, then `make select ID=the_printed_identifier`. Selection only affects the shadow worker. Use an existing authorized daily collector or the original `python -m src.market_monitor --watch` from the activated environment. Avoid overlapping a manual collection with a scheduled run.
+Each job starts on user login and is configured for restart after an unsuccessful exit with a 60-second throttle. A user LaunchAgent needs a logged-in session. Keep the Mac awake with the lid open and network available for continuous coverage. Power settings are unchanged. After wake, the scheduler resumes with current data. Never recreate missed forecasts or simulated fills.
 
-From a second terminal, run `make stop` and check `make status`. For candle-based simulation use `make paper SOURCE="$SOURCE"` after stopping shadow. Run `make halt` to block new paper entries and request exits on later eligible ticks. Review the ledger before clearing the HALT file. Stopping a worker never fabricates a liquidation. Use `make backup` for dated copies of journals and an integrity-checked SQLite backup under runs/backups. Back up runs/shadow and market receipts separately. To recover, stop the worker, preserve the original directory, restore into a separate working copy, verify checksums and reconcile the ledger before switching.
+### Controls from the linked checkout
 
-The NYSE calendar drives ET decisions, including short sessions and DST. A poll follows each five-minute boundary by about ten seconds. Health checks use the local snapshot, with the morning phase starting at 08:30 ET. A daily issue is attempted from 09:15 until the open. A manual once also tries a pre-open issue. Intraday decisions run from 09:35 until the last eligible completed bar. No backdated forecasts after downtime. The collector handles close plus five minutes and its original 15-minute retries. The observer evaluates available outcomes after 15 minutes and creates a report after 30 minutes, refreshing on a new snapshot. Weekly and monthly snapshots record drift, recent standardized input means when available, experiment counts and risk diagnostics. Model review, parameter studies and new fits remain explicit. Look at alerts/inbox.json and operations/status.json each day. Health at a recorded instant cannot guarantee the next poll.
+The private marker `.agent_state/managed.json` selects the managed Make targets. Check that `make status` lists three jobs, matching collector and shadow process IDs, a recent `at` for shadow, a current collector `next_check`, and a reconciled ledger. The status also reports persisted record counts and the latest timestamps. Counts have different meanings. A late bar can support a forecast while paper trading abstains.
 
-A local launchd plist generator is provided in scripts/shadow_agent.py. An attempted registration in this environment stalled before Python finished startup and was unloaded. Use the verified foreground command. There is no verified login persistence. Sleep, network loss, CLI sign-in and operating system directory access can interrupt observation. For an always-on alternative use one private host with the same lockfile, a dedicated unprivileged user, an encrypted persistent volume, approved provider authentication and a single supervisor with bounded recovery. Monitor missing sessions and backup integrity. No hosting was provisioned.
+| Command | Effect |
+| --- | --- |
+| `make status` | Inspect launchd, heartbeats, coverage and saved decisions |
+| `make report` | Reconcile and summarize saved observations |
+| `make backup` | Copy journals and take an integrity-checked SQLite backup under the runtime's runs/backups |
+| `make halt` | Block new simulated entries and request exits on eligible future ticks. Review the ledger before clearing the runtime's data/market_research/HALT file |
+| `make stop` | Unload only the combined worker for this login session. Positions remain recorded |
+| `make paper` | Start the combined worker if unloaded |
+| `make dashboard` | Start the dashboard if unloaded |
+
+For individual jobs use `python3 -m scripts.services status` and `python3 -m scripts.services restart shadow`. Substitute `collector` or `dashboard` to control that role. Use `stop` to unload and `start` to bootstrap. Stopping does not remove the login plist. Repeated starts of a running managed job leave it in place. Manual collection, single ticks and a separate shadow worker are blocked in the linked checkout.
+
+### Timing and recovery
+
+The NYSE calendar controls decisions, short sessions and daylight saving time. Times below are Eastern. Saved timestamps are UTC.
+
+- The daily shadow window starts at 09:15 and ends at the open. A saved issue is immutable. Eligibility for future evaluation is a separate check.
+- The worker polls shortly after five-minute boundaries from 09:35 until just before the close. Only complete, validated bar sequences qualify. A delay over two minutes or zero volume prevents a paper tick. Fills use the next eligible tick with an assumed spread.
+- The collector checks after close plus five minutes and retries pending inputs at 15-minute intervals. Outcome evaluation starts after 15 minutes and reports after 30. Later snapshots can refresh the report.
+- Inspect `data/market_research/operations`, `alerts/inbox.json` under the market data directory, and `logs` under the runtime. Review data warnings separately from process health.
+
+For upgrades, preserve the deployment and back up private data and the selected model. Stop writers before migrating state. Stage reviewed files and locked dependencies outside Documents and Downloads, verify checksums and reconcile SQLite. The command `python3 -m scripts.services install JOB` writes one user plist for a staged deployment and saves the prior plist if changed. Start one job at a time and verify status. To roll back, unload replacements before restoring the prior plist and code. Preserve new journals separately for reconciliation. Local source edits and model selection do not automatically change the running installation.
+
+## Unlinked development checkout
+
+Use `make test` or `make demo` offline. On a machine without an existing deployment, train and review a candidate with `make train PRICES=/path/to/prices.csv` and `make select ID=reviewed_identifier`. Use only one authorized daily collector. Choose either `make shadow SOURCE=/path/to/market_research` or `make paper SOURCE=/path/to/market_research` in the foreground. Use `make stop` in a second terminal. The linked installation already provides these functions.

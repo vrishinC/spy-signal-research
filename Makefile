@@ -26,9 +26,6 @@ test:
 demo:
 	$(PY) -m src.train --demo --out "$(OUT)"
 
-collect:
-	$(PY) -m src.market_monitor
-
 features:
 	$(PY) -m src.pattern_research "$(PRICES)" "$(OUT)" --chart range_breakout
 
@@ -47,6 +44,10 @@ backtest:
 validate:
 	$(PY) -m unittest discover -s tests -p 'test_validation*.py'
 
+ifeq ($(wildcard .agent_state/managed.json),)
+collect:
+	$(PY) -m src.market_monitor
+
 shadow:
 	$(PY) -m src.operations watch --source "$(SOURCE)"
 
@@ -55,3 +56,25 @@ paper once status stop report backup halt:
 
 dashboard:
 	$(PY) -m streamlit run dashboard.py --server.address localhost --server.port 8501 -- --run "$(OUT)"
+
+else
+# This checkout controls an isolated macOS deployment. All writes use its ledger.
+status:
+	$(PY) -m scripts.services status
+
+paper:
+	$(PY) -m scripts.services start shadow
+
+dashboard:
+	$(PY) -m scripts.services start dashboard
+
+stop:
+	$(PY) -m scripts.services stop shadow
+
+report backup halt:
+	$(PY) -m scripts.services $@
+
+shadow once collect:
+	@echo "Managed installation. Use make status. The paper worker includes shadow forecasting and launchd owns collection."
+	@exit 1
+endif

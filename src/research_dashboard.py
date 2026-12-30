@@ -1,4 +1,5 @@
 import json
+import os
 
 import pandas as pd
 import streamlit as st
@@ -52,7 +53,9 @@ def navigation(experiment=False):
                 "Incomplete or unreadable local research records. Review the latest saved files."
             )
         return True
-    if st.sidebar.button("Refresh market data"):
+    if os.environ.get("OPTIONSSIGNAL_MANAGED"):
+        st.sidebar.button("Reload saved data")
+    elif st.sidebar.button("Refresh market data"):
         from .market_monitor import run
 
         try:

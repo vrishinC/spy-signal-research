@@ -150,6 +150,32 @@ def overview(root, report):
         st.warning(
             f"Last abstention for {latest['target_date']} at {latest['cutoff']} • {latest['reason']}"
         )
+    status = load(root / "operations/status.json")
+    if status and "paper" in status:
+        st.subheader("Scheduled research")
+        if (now() - stamp(status["at"])).total_seconds() > 660:
+            st.warning("Worker heartbeat is overdue. Check System & Alerts.")
+        mode = "Shadow and paper" if status["paper"] else "Shadow only"
+        st.caption(f"{mode} • Last check {status['at']}")
+        slots = status.get("session_coverage")
+        if slots:
+            st.write(
+                f"{slots['session']} • {slots['forecasts']} of {slots['due']} five-minute forecasts saved"
+                f" • {slots['paper_abstentions']} paper abstentions"
+            )
+            if slots["missed"]:
+                st.warning(
+                    f"{slots['missed']} intervals missed. Check Mac sleep and provider availability. "
+                    "Missed forecasts are never backfilled."
+                )
+        if status.get("paper_halt"):
+            st.warning("Paper simulation halt requested.")
+        for error in status.get("errors", []):
+            st.warning(error)
+        if status.get("freeze_start") and not status.get("shadow_frozen"):
+            st.write("Daily forecast window opens", status["freeze_start"])
+        if status.get("paper_result"):
+            st.write(status["paper_result"])
     st.subheader("Latest experimental forecast")
     if shadow:
         forecast_card(max(shadow, key=lambda f: f["issued_at_utc"]))
@@ -482,7 +508,12 @@ def paper(root):
         )
         return
     if curve.empty:
-        st.info("No simulated valuations recorded.")
+        st.info(
+            "Paper ledger initialized. Waiting for the first eligible completed bar."
+        )
+        st.dataframe(
+            pd.DataFrame(summary).T[["cash", "equity", "position"]], width="stretch"
+        )
         return
     st.write("Last mark", curve["at"].max())
     stopped = [k for k, v in summary.items() if v["halted"]]
@@ -508,6 +539,16 @@ def paper(root):
 
 def health(root, report):
     st.subheader("Provider and system checks")
+    collector = load(root / "operations/collector.json")
+    if collector:
+        st.write(
+            "Daily collector",
+            collector["state"],
+            "• Last check",
+            collector.get("checked", collector["at"]),
+        )
+        if collector.get("error"):
+            st.warning("Collection error • " + collector["error"])
     status = load(root / "operations/status.json")
     if status:
         st.caption(f"Last scheduler check {status['at']} • Saved status only")

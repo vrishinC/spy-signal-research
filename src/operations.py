@@ -196,15 +196,43 @@ def backup(root=DATA):
     return destination
 
 
+def session_coverage(t, schedule, root):
+    """Count only due slots, stopping before the closing auction."""
+    day = t.tz_convert(TZ).normalize().tz_localize(None)
+    if day not in schedule.index:
+        return None
+    session = schedule.loc[day]
+    bar = pd.Timedelta("5min")
+    last = min(t.floor("5min"), session.market_close - bar)
+    if last < session.market_open + bar:
+        return None
+    slots = pd.date_range(session.market_open + bar, last, freq="5min")
+    folder = root / "intraday" / str(day.date())
+    saved = abstained = 0
+    for slot in slots:
+        path = folder / (slot.strftime("%H%M") + ".json")
+        if path.is_file():
+            record = json.loads(path.read_text())
+            saved += 1
+            abstained += record.get("paper", "").startswith("Abstained")
+    return dict(
+        session=str(day.date()),
+        due=len(slots),
+        forecasts=saved,
+        missed=len(slots) - saved,
+        paper_abstentions=abstained,
+    )
+
+
 def tick(source, paper=False, force=False):
     t = now()
     tasks, clock = plan(t)
     try:
-        report = snapshot(source)
+        report = snapshot(source, root=DATA)
     except (FileNotFoundError, Unavailable, ValueError, KeyError):
         # The intraday endpoint is independent of the after-close collector.
         if "intraday" in tasks:
-            session_signals.poll(clock["schedule"].loc[str(t.date())], paper)
+            session_signals.poll(clock["schedule"].loc[str(t.date())], paper, root=DATA)
         raise
     day = clock["expected_completed"]
     target, opened, _ = next_session(day, t)
@@ -221,21 +249,39 @@ def tick(source, paper=False, force=False):
         pid=os.getpid(),
     )
     signals = {}
+    if paper:
+        from .paper import PaperBook
 
+        ledger = PaperBook(DATA / "paper.sqlite")
+        ledger.reconcile()
+        status["paper_ledger"] = "reconciled"
+        status["paper_halt"] = (DATA / "HALT").exists()
     if "intraday" in tasks:
         session = clock["schedule"].loc[str(t.date())]
         try:
-            status["intraday"] = session_signals.poll(session, paper)["forecast_id"]
+            decision = session_signals.poll(session, paper, root=DATA)
+            status["intraday"] = decision["forecast_id"]
+            if paper:
+                status["paper_result"] = decision.get(
+                    "paper", "No paper decision for saved slot"
+                )
         except Exception as exc:
             status["errors"].append("intraday " + type(exc).__name__)
             signals["provider_failure"] = True
+    slots = session_coverage(t, clock["schedule"], DATA)
+    if slots:
+        status["session_coverage"] = slots
+        if slots["missed"]:
+            signals["missing_forecast"] = True
     version = json.loads((shadow.REGISTRY / "selected.json").read_text())[
         "experiment_id"
     ]
     path = DATA / "shadow" / version / (str(target.date()) + ".json")
     if t < opened and ("freeze" in tasks or force) and not path.exists():
         try:
-            status["issued"] = shadow.daily(report)["forecast_id"]
+            status["issued"] = shadow.daily(
+                report, root=DATA, registry=shadow.REGISTRY
+            )["forecast_id"]
         except (Unavailable, ValueError, KeyError, RuntimeError) as exc:
             status["errors"].append("daily " + type(exc).__name__)
             publish(
@@ -253,6 +299,9 @@ def tick(source, paper=False, force=False):
             )
             signals["missing_forecast"] = True
     status["shadow_frozen"] = path.exists()
+    status["shadow_version"] = version
+    status["freeze_start"] = (opened - pd.Timedelta("15min")).isoformat()
+    status["first_bar_end"] = (opened + pd.Timedelta("5min")).isoformat()
     if "intraday" in tasks and not path.exists():
         signals["missing_forecast"] = True
     close = clock["schedule"].loc[day, "market_close"]
@@ -391,6 +440,13 @@ def main():
         default=Path(os.environ.get("OPTIONSSIGNAL_SOURCE", DATA)),
     )
     args = parser.parse_args()
+    if (
+        args.command not in ("train", "select")
+        and (ROOT / ".agent_state/managed.json").exists()
+    ):
+        parser.error(
+            "This checkout controls a separate runtime. Use make status or the managed Make targets."
+        )
     if args.command in ("train", "select") and not args.input:
         parser.error("Specify a price CSV or experiment ID")
     if args.command == "train":

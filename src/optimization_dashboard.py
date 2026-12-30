@@ -68,8 +68,12 @@ def render_spy_chart(root, probabilities, arms):
 
 
 def render(root, metrics):
-    from .live_dashboard import render_live
-    render_live(root)
+    import os
+    if os.environ.get("OPTIONSSIGNAL_MANAGED"):
+        st.caption("See Forecast Monitor for the scheduled forecasts and Market Monitor for saved prices.")
+    else:
+        from .live_dashboard import render_live
+        render_live(root)
     st.divider()
     st.warning('RETROSPECTIVE OPTIMIZATION — historical outcomes were previously inspected')
     st.caption('Nested chronological validation; no untouched final test or live trading signal. Historical Greek publication timing remains unverified.')

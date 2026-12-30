@@ -1,6 +1,10 @@
 """Run once with python -m src.market_monitor. All times serialized in UTC."""
 
 import argparse
+import fcntl
+import os
+import time
+from contextlib import contextmanager
 import json
 
 import pandas as pd
@@ -11,7 +15,7 @@ from .providers.base_provider import Gateway, fresh, now, stamp
 from .providers.nexus_provider import NexusProvider
 from .providers.provider_manager import ProviderManager
 from .providers.robinhood_provider import RobinhoodProvider
-from .research_forecast import DATA, evaluate, history, issue, publish
+from .research_forecast import DATA, ROOT, evaluate, history, issue, publish
 from .technical_indicators import indicators
 
 N = "nexustrade"
@@ -184,7 +188,23 @@ def collect(manager):
     return rows
 
 
+@contextmanager
+def collector_lock(root=DATA):
+    root.mkdir(exist_ok=True, parents=True)
+    with (root / "collector.lock").open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("A collector already owns this data directory") from None
+        yield
+
+
 def run(settle_minutes=5):
+    with collector_lock():
+        _collect_once(settle_minutes)
+
+
+def _collect_once(settle_minutes=5):
     if not 5 <= settle_minutes <= 240:
         raise ValueError("cutoff must be 5 to 240 minutes after close")
     gateway = Gateway()
@@ -266,6 +286,14 @@ def run(settle_minutes=5):
 
     report["simulation"] = simulate(history(), rows)
     atomic_json(DATA / "latest.json", report)
+    if os.environ.get("OPTIONSSIGNAL_MANAGED"):
+        print(
+            json.dumps(
+                dict(snapshot=snapshot, rows=len(rows), matched=quality["matched"])
+            ),
+            flush=True,
+        )
+        return
     print(
         json.dumps(
             dict(
@@ -295,6 +323,12 @@ def pending_settlement(completed, root=DATA):
     )
 
 
+def wait_until(deadline):
+    """Recheck UTC after wake instead of sleeping through an overdue collection."""
+    while (seconds := (deadline - now()).total_seconds()) > 0:
+        time.sleep(min(10, seconds))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--settle-minutes", type=int, default=5)
@@ -304,36 +338,54 @@ if __name__ == "__main__":
         help="Collect at each exchange close plus delay, retry until next open",
     )
     args = parser.parse_args()
+    if (ROOT / ".agent_state/managed.json").exists():
+        parser.error("Collection is managed by launchd. Use make status.")
     if not args.watch:
         run(args.settle_minutes)
     else:
-        import time
-
         from .live import next_session
 
         if not 5 <= args.settle_minutes <= 240:
             parser.error("invalid delay")
-        while True:
-            t = now()
-            clock = market_state(t)
-            date = clock["expected_completed"]
-            target, opened, closed = next_session(date, t)
-            due = clock["schedule"].loc[date, "market_close"] + pd.Timedelta(
-                minutes=args.settle_minutes
-            )
-            if t < due:
-                wait = (due - t).total_seconds()
-            elif (
-                t < opened
-                and not (DATA / "forecasts" / (str(target.date()) + ".json")).exists()
-            ) or pending_settlement(date):
-                try:
-                    run(args.settle_minutes)
-                except Exception as exc:
-                    print("Collector unavailable", type(exc).__name__, flush=True)
-                wait = 900
-            else:
-                wait = (
-                    closed + pd.Timedelta(minutes=args.settle_minutes) - t
-                ).total_seconds()
-            time.sleep(max(1, min(wait, 900)))
+        with collector_lock():
+            while True:
+                t = now()
+                clock = market_state(t)
+                date = clock["expected_completed"]
+                target, opened, closed = next_session(date, t)
+                due = clock["schedule"].loc[date, "market_close"] + pd.Timedelta(
+                    minutes=args.settle_minutes
+                )
+                status = dict(
+                    pid=os.getpid(), at=t.isoformat(), expected_completed=date
+                )
+                heartbeat = DATA / "operations" / "collector.json"
+                if t < due:
+                    wait = (due - t).total_seconds()
+                elif (
+                    t < opened
+                    and not (
+                        DATA / "forecasts" / (str(target.date()) + ".json")
+                    ).exists()
+                ) or pending_settlement(date):
+                    atomic_json(heartbeat, dict(status, state="collecting"))
+                    try:
+                        _collect_once(args.settle_minutes)
+                    except Exception as exc:
+                        status["error"] = type(exc).__name__
+                        print("Collector unavailable", type(exc).__name__, flush=True)
+                    wait = 900
+                else:
+                    wait = (
+                        closed + pd.Timedelta(minutes=args.settle_minutes) - t
+                    ).total_seconds()
+                wait = max(1, min(wait, 900))
+                checked = now()
+                deadline = checked + pd.Timedelta(seconds=wait)
+                status.update(
+                    state="waiting",
+                    checked=checked.isoformat(),
+                    next_check=deadline.isoformat(),
+                )
+                atomic_json(heartbeat, status)
+                wait_until(deadline)

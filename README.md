@@ -32,6 +32,8 @@ The pipeline uses pandas, NumPy, scikit-learn, LightGBM, XGBoost, Plotly, Stream
 
 Start with [installation](docs/INSTALLATION.md), [architecture](docs/ARCHITECTURE.md), [daily operations](docs/DEPLOYMENT.md) or the [completion audit](reports/PROJECT_COMPLETION_AUDIT.md). See [limitations](docs/KNOWN_LIMITATIONS.md) before interpreting the results.
 
+For the managed Mac, [open the dashboard](http://localhost:8501) and run `make status` from the linked checkout. See [deployment verification](reports/SERVICE_CUTOVER.md) for observed coverage and limits.
+
 ## Start with synthetic data
 
 Use Python 3.13 on macOS or Linux. The demo and tests run without provider credentials.
