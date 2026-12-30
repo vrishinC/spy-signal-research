@@ -22,7 +22,15 @@ One collector and one combined shadow and paper worker hold separate exclusive l
 | Paper ledger | 15 distinct ticks and 14 abstentions accounted for all 29 saved forecasts. All six portfolios reconciled by replay, with eight simulated fills. No brokerage orders were placed. |
 | Duplicate prevention | A restart within the 14:20 ET slot returned the same forecast. Forecast IDs and bar times were unique. SQLite tick times matched the set of accepted paper decisions exactly. Repeating the start commands left running jobs alone. |
 
-The local alert inbox still flags missing intervals, unavailable or stale data and uncertain price-book quality. The heartbeat reflects the scheduler, while quote freshness depends on each source. The collector now rechecks UTC at most ten awake seconds apart while waiting. A sleeping or logged-out Mac cannot guarantee full coverage. Login after reboot has not been exercised.
+The local alert inbox still flags missing intervals, unavailable or stale data and uncertain price-book quality. The heartbeat reflects the scheduler, while quote freshness depends on each source. The collector now rechecks UTC at most ten awake seconds apart while waiting. A sleeping or logged-out Mac cannot guarantee full coverage. The later reboot check is recorded below.
+
+## Full reboot and login
+
+On December 30, 2026, the Mac rebooted at 14:31:28 Eastern. The kernel boot session differed from the saved original. After login, all three LaunchAgents started automatically and the first recovery receipt passed all 12 checks at 14:42:34. The collector and combined worker held their exclusive locks and wrote fresh heartbeats with matching process IDs. The dashboard had one loopback listener and returned a healthy response. A Streamlit rendering test displayed the reboot confirmation and paper journal.
+
+The 08:30 local weekday wake schedule persisted across reboot. One worker-owned idle-sleep assertion was active through 16:35 Eastern. The exchange calendar limits protection to one hour before open through 35 minutes after close. The morning wake itself still needs observation. The display can sleep normally.
+
+The 14:35 interval was missed during the reboot and login gap. The 14:40 forecast was recorded at 14:42:34 and the paper engine abstained under the two-minute rule. No missed timestamp was backfilled. The 14:45 forecast and simulated ledger update completed automatically at 14:45:12 with the same service PIDs. All six portfolios reconciled, and all 33 forecast IDs and 18 ledger timestamps were unique. The post-reboot suite passed all 146 tests and `make check`.
 
 ## Independent checks
 
