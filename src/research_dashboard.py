@@ -6,7 +6,20 @@ import streamlit as st
 from .providers.base_provider import fresh, now, stamp
 from .research_forecast import DATA, history
 
+from . import monitor_dashboard as views
+
+RESEARCH = {
+    "Overview": lambda root, report: views.overview(root, report),
+    "Forecast Monitor": lambda root, report: views.predictions(root),
+    "Price & Patterns": lambda root, report: views.market_chart(report),
+    "Model Comparison": lambda root, report: views.candidates(),
+    "Cross-market Correlations": lambda root, report: views.correlations(),
+    "Paper Risk": lambda root, report: views.paper(root),
+    "Research Library": lambda root, report: views.library(root),
+    "System & Alerts": lambda root, report: views.health(root, report),
+}
 PAGES = [
+    *RESEARCH,
     "Experiments",
     "Market Monitor",
     "Options Market",
@@ -17,12 +30,28 @@ PAGES = [
 ]
 
 
-def navigation():
-    page = st.sidebar.radio("OptionsSignal", PAGES)
+def navigation(experiment=False):
+    page = st.sidebar.radio(
+        "OptionsSignal", PAGES, index=PAGES.index("Experiments") if experiment else 0
+    )
+    st.sidebar.caption("SPY • Research and local simulation")
     if page == "Experiments":
         return False
     st.title(page)
     st.caption("SPY • Research only • Local snapshots • All timestamps UTC")
+    if page in RESEARCH:
+        try:
+            report = (
+                views.load(DATA / "latest.json")
+                if page in ("Overview", "Price & Patterns", "System & Alerts")
+                else {}
+            )
+            RESEARCH[page](DATA, report)
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            st.warning(
+                "Incomplete or unreadable local research records. Review the latest saved files."
+            )
+        return True
     if st.sidebar.button("Refresh market data"):
         from .market_monitor import run
 
@@ -37,7 +66,27 @@ def navigation():
     if not path.exists():
         st.info("No snapshot available. Refresh market data to start.")
         return True
-    report = json.loads(path.read_text())
+    try:
+        report = views.load(path)
+        if (
+            not {
+                "retrieved",
+                "market",
+                "expected",
+                "rows",
+                "providers",
+                "quality",
+                "requests",
+                "simulation",
+                "performance",
+                "attempts",
+            }
+            <= report.keys()
+        ):
+            raise ValueError()
+    except (OSError, ValueError, AttributeError):
+        st.warning("Incomplete or unreadable market snapshot.")
+        return True
     t = now()
     st.caption(
         f"Collected {report['retrieved']} • {report['market']} at collection • Expected close date {report['expected']}"
@@ -116,17 +165,17 @@ def navigation():
         else:
             st.info("No chain retrieved.")
     elif page == "Research Forecasts":
-        latest = report["attempts"][-1]
+        latest = (
+            report["attempts"][-1]
+            if report["attempts"]
+            else {"status": "unavailable_data"}
+        )
         if latest["status"] != "research_only" or stamp(latest["target_open_utc"]) <= t:
             st.warning("Unavailable data or forecast window closed")
             st.json(report["attempts"])
         else:
-            st.subheader("SPY open to close • " + latest["target_date"])
-            a, b = st.columns(2)
-            a.metric("Up", f"{latest['probability_up']:.2%}")
-            b.metric("Down or flat", f"{latest['probability_down_or_flat']:.2%}")
+            views.forecast_card(latest)
             st.write(latest["explanation"])
-            st.json(latest)
     elif page == "Prediction History":
         table(
             [
