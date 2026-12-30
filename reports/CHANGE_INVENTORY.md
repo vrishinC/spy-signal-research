@@ -2,6 +2,27 @@
 
 The integration branch changed the following tracked paths relative to efc9a67. Local state, market receipts, model fits and private results are excluded.
 
+## Modified (16)
+
+- `.gitignore`
+- `README.md`
+- `dashboard.py`
+- `direction_model.py`
+- `src/chart_patterns.py`
+- `src/data_reconciliation.py`
+- `src/feature_engineering.py`
+- `src/live.py`
+- `src/market_monitor.py`
+- `src/optimization_dashboard.py`
+- `src/providers/base_provider.py`
+- `src/providers/provider_manager.py`
+- `src/providers/robinhood_provider.py`
+- `src/research_dashboard.py`
+- `src/research_forecast.py`
+- `src/technical_indicators.py`
+
+## Added (77)
+
 - `.codex/agents/data_engineer.toml`
 - `.codex/agents/ml_engineer.toml`
 - `.codex/agents/monitoring_engineer.toml`
@@ -10,12 +31,8 @@ The integration branch changed the following tracked paths relative to efc9a67. 
 - `.codex/agents/technical_analyst.toml`
 - `.codex/agents/validator.toml`
 - `.github/workflows/verification.yml`
-- `.gitignore`
 - `AGENTS.md`
 - `Makefile`
-- `README.md`
-- `dashboard.py`
-- `direction_model.py`
 - `docs/AGENT_RESPONSIBILITIES.md`
 - `docs/ARCHITECTURE.md`
 - `docs/DATA_DICTIONARY.md`
@@ -50,18 +67,16 @@ The integration branch changed the following tracked paths relative to efc9a67. 
 - `reports/REPOSITORY_AUDIT.md`
 - `reports/REQUIREMENT_TRACEABILITY.md`
 - `reports/RESEARCH_RESULTS.md`
+- `reports/SERVICE_CUTOVER.md`
 - `requirements-dev.txt`
+- `scripts/services.py`
 - `scripts/shadow_agent.py`
 - `scripts/verify_environment.py`
 - `src/candidates.py`
-- `src/chart_patterns.py`
 - `src/correlation_study.py`
-- `src/data_reconciliation.py`
 - `src/experiments.py`
-- `src/feature_engineering.py`
 - `src/inference.py`
-- `src/live.py`
-- `src/market_monitor.py`
+- `src/mac_runtime.py`
 - `src/monitor_alerts.py`
 - `src/monitor_dashboard.py`
 - `src/operations.py`
@@ -69,23 +84,19 @@ The integration branch changed the following tracked paths relative to efc9a67. 
 - `src/paper.py`
 - `src/paper_replay.py`
 - `src/pattern_research.py`
-- `src/providers/base_provider.py`
 - `src/providers/context.py`
 - `src/providers/index_history.py`
-- `src/providers/provider_manager.py`
-- `src/providers/robinhood_provider.py`
-- `src/research_dashboard.py`
-- `src/research_forecast.py`
 - `src/session_signals.py`
 - `src/shadow.py`
-- `src/technical_indicators.py`
 - `src/validation.py`
 - `tests/test_candidates.py`
 - `tests/test_inference_contract.py`
+- `tests/test_mac_runtime.py`
 - `tests/test_monitor_dashboard.py`
 - `tests/test_operations.py`
 - `tests/test_options_basis.py`
 - `tests/test_paper.py`
 - `tests/test_pattern_causality.py`
 - `tests/test_providers_history.py`
+- `tests/test_services.py`
 - `tests/test_validation.py`

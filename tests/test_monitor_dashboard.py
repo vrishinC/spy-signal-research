@@ -108,6 +108,26 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(len(app.dataframe), 2)
         self.assertEqual(original, path.read_bytes())
 
+    def test_old_recovery_receipt_cannot_claim_current_health(self):
+        old = "2000-01-01T12:00:00Z"
+        self.save(
+            "operations/recovery.json", dict(at=old, healthy=True, reboot_verified=True)
+        )
+        self.save("operations/power.json", dict(at=old, until="2000-01-01T21:35:00Z"))
+        with patch("src.research_dashboard.DATA", self.root):
+            app = AppTest.from_file(
+                str(ROOT / "dashboard.py"), default_timeout=15
+            ).run()
+            app.sidebar.radio[0].set_value("System & Alerts").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.success)
+            self.assertTrue(
+                any("Service check is overdue" in w.value for w in app.warning)
+            )
+            self.assertTrue(
+                any("protection status is overdue" in w.value for w in app.warning)
+            )
+
     def test_empty_pages_and_malformed_snapshot(self):
         with (
             patch("src.research_dashboard.DATA", self.root),

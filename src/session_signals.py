@@ -8,6 +8,7 @@ import pandas as pd
 
 from .experiments import digest
 from .intraday import probability_up
+from .nexus_live import LiveDataError
 from .providers.base_provider import Gateway, Unavailable, fresh, now, stamp
 from .providers.provider_manager import ProviderManager
 from .providers.robinhood_provider import RobinhoodProvider
@@ -15,6 +16,30 @@ from .research_forecast import DATA, ROOT, publish
 
 MODEL = ROOT / "models" / "spy_intraday_model.json"
 BAR = pd.Timedelta(minutes=5)
+
+
+# Only these fixed diagnostic labels may enter the scheduler log.
+_PROVIDER_ERRORS = {
+    "OAuth required": "authorization required",
+    "permission denied": "permission denied",
+    "tool unavailable": "method unavailable",
+    "MCP connection or authorization failed": "connection or authorization failed",
+    "rate limit or timeout": "rate limit or timeout",
+    "provider error": "provider error",
+    "schema or data validation failed": "invalid response",
+    "input schema mismatch": "input schema mismatch",
+    "response schema changed": "response schema changed",
+    "no observations": "no observations",
+    "duplicate observation": "duplicate bar",
+    "partial history": "partial history",
+    "restricted, missing or paginated data": "incomplete history",
+    "bar outside regular exchange grid": "off-grid bar",
+}
+
+
+class IntradayFeedError(Unavailable):
+    def __init__(self, reason):
+        super().__init__(_PROVIDER_ERRORS.get(reason, "unclassified feed failure"))
 
 
 def confirmed(rows, session, cutoff):
@@ -98,13 +123,18 @@ def poll(session, paper=False, root=DATA):
     path = root / "intraday" / day / (t.floor("5min").strftime("%H%M") + ".json")
     if path.exists():
         return json.loads(path.read_text())
-    gateway = Gateway()
+    try:
+        gateway = Gateway()
+    except (LiveDataError, OSError):
+        raise IntradayFeedError("MCP connection or authorization failed") from None
     try:
         manager = ProviderManager(RobinhoodProvider(gateway))
         rows = manager.get(
             "equity", "robinhood", interval="5minute", start=day, end=day
         )
-
+        if not rows:
+            reason = manager.audit[-1].get("error") if manager.audit else None
+            raise IntradayFeedError(reason)
     finally:
         gateway.client.close()
     cutoff = now()

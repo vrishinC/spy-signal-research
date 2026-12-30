@@ -265,9 +265,15 @@ def tick(source, paper=False, force=False):
                 status["paper_result"] = decision.get(
                     "paper", "No paper decision for saved slot"
                 )
+        except session_signals.IntradayFeedError as exc:
+            status["errors"].append(f"Robinhood five-minute SPY feed • {exc}")
+            signals["provider_failure"] = True
+        except Unavailable:
+            status["errors"].append("Intraday bar sequence or timing rejected")
+            signals["missing_data"] = True
         except Exception as exc:
             status["errors"].append("intraday " + type(exc).__name__)
-            signals["provider_failure"] = True
+            signals["validation_failure"] = True
     slots = session_coverage(t, clock["schedule"], DATA)
     if slots:
         status["session_coverage"] = slots

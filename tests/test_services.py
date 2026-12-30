@@ -79,6 +79,34 @@ class Services(unittest.TestCase):
                 services.control("start", "shadow")
                 run.assert_not_called()
 
+    def test_provider_failures_are_sanitized_before_logging(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(session_signals, "Gateway") as gateway,
+            patch.object(session_signals, "ProviderManager") as manager,
+            patch.object(session_signals, "RobinhoodProvider"),
+            patch.object(
+                session_signals,
+                "now",
+                return_value=pd.Timestamp("2026-12-28T14:35:20Z"),
+            ),
+        ):
+            session = (
+                mcal.get_calendar("NYSE").schedule("2026-12-28", "2026-12-28").iloc[0]
+            )
+            manager.return_value.get.return_value = []
+            for reason, expected in [
+                ("OAuth required", "authorization required"),
+                ("duplicate observation", "duplicate bar"),
+                ("sensitive provider text", "unclassified feed failure"),
+            ]:
+                manager.return_value.audit = [{"error": reason}]
+                with self.assertRaises(session_signals.IntradayFeedError) as caught:
+                    session_signals.poll(session, paper=True, root=Path(tmp))
+                self.assertEqual(str(caught.exception), expected)
+            self.assertEqual(gateway.return_value.client.close.call_count, 3)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_scheduled_paper_ticks_and_frozen_daily_issuance_are_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
