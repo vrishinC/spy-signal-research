@@ -1,6 +1,36 @@
-# SPY Signal Research
+# OptionsSignal · SPY research
 
-OptionsSignal combines a daily SPY forecasting pipeline, a six-page Streamlit research dashboard, and a separate five-minute TradingView indicator. The market-data adapters use NexusTrade and Robinhood MCP. All positions and orders are local simulations.
+Can options activity, price patterns and other markets improve a daily SPY direction forecast beyond an expanding historical probability? This Python research system tests that question on matched sessions. It also keeps a separate prospective forecast journal, a 15-page Streamlit interface, six local simulated portfolios and the original TradingView study.
+
+**The historical evidence does not establish a predictive or trading advantage.** In 630 matched sessions per target, the expanding prior scored 0.69182 log loss for next open to close. A calibrated combined model scored 0.69277. For close to close the candidate scored 0.68852 versus 0.68978, with a paired 95% interval spanning zero. No daily comparison passed Holm correction. The published 53.74% daily probability is a fixed historical frequency.
+
+The separate intraday model reproduced 75.05% accuracy across only 25 validation sessions. Carrying forward the sign of the price move since the open scored 83.02%. A separate model for the remaining move scored 39.34%. See the [independent review](reports/MODEL_VALIDATION_REPORT.md), [daily results](reports/MODEL_COMPARISON.md), [pattern study](reports/CHART_PATTERN_RESEARCH.md), [options study](reports/OPTIONS_RESEARCH.md), [correlations](reports/CORRELATION_RESEARCH.md) and [paper replay](reports/PAPER_TRADING_REPORT.md).
+
+```mermaid
+flowchart LR
+  MCP[Read-only market data] --> R[Timestamped receipts]
+  R --> Q[Calendar and quality checks]
+  A[Licensed archives] --> Q
+  Q --> F[Shared feature functions]
+  F --> H[Historical walk-forward studies]
+  F --> S[Frozen shadow model]
+  Q --> P[Static prior]
+  Q --> I[Completed five-minute bars]
+  I --> T[Intraday forecasts]
+  I --> B[Local paper ledger]
+  S --> J[First issuances and outcomes]
+  T --> J
+  P --> J
+  J --> V[Independent scoring]
+  H --> V
+  B --> V
+  V --> D[Streamlit and reports]
+  R --> D
+```
+
+The pipeline uses pandas, NumPy, scikit-learn, LightGBM, XGBoost, Plotly, Streamlit and SQLite. Provider adapters limit requests to market data. Exchange calendars, confirmed pivots, as-traded strike comparisons and purged walk-forward folds govern the studies. The [research protocol](docs/RESEARCH_PROTOCOL.md) and [validation rules](docs/VALIDATION_PROTOCOL.md) separate the four targets. Future work requires recorded publication times, richer standard-contract histories and at least 252 prospective sessions before promotion review. All trading is simulated. This is research software, with no brokerage execution.
+
+Start with [installation](docs/INSTALLATION.md), [architecture](docs/ARCHITECTURE.md), [daily operations](docs/DEPLOYMENT.md) or the [completion audit](reports/PROJECT_COMPLETION_AUDIT.md). See [limitations](docs/KNOWN_LIMITATIONS.md) before interpreting the results.
 
 ## Start with synthetic data
 

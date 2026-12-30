@@ -28,5 +28,12 @@ reports/*.json
 .pytest_cache/
 .ruff_cache/
 .agents/
+/.agent_state/
+.mypy_cache/
 .codex/
+!/.codex/
+/.codex/*
+!/.codex/agents/
+/.codex/agents/*
+!/.codex/agents/*.toml
 .claude/

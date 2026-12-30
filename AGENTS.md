@@ -1,0 +1,4 @@
+# OptionsSignal
+Read .agent_state/tasks.json and handoffs if present. Resume unfinished work only. The lead owns registry, Git and shared contracts. Follow docs/AGENT_RESPONSIBILITIES.md. Never launch nested agents without lead approval.
+Use Python 3.13 with requirements-lock.txt and run python -m unittest discover -s tests. Keep tests offline with deterministic fixtures. Keep private data, models, logs, credentials and execution state out of Git. Use only allowlisted market data with authorized free access. Never touch orders or accounts. Simulation is local only.
+Preserve reports, predictions, portfolios and user work. Use NYSE session dates and UTC instants. Verify availability before cutoff, exclude labels from features and compare matched dates and targets. Prioritize log loss. Record negative results, limitations and provenance. No automatic promotion or publication.

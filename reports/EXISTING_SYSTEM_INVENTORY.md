@@ -1,0 +1,3 @@
+# Baseline inventory
+
+Two portable JSON models, historical reports, synthetic demo, four YAML configs, root daily model, src training, optimization, providers, research and live dashboards, simulation, TradingView replays, scripts and unittest modules. No tracked database. A separate Downloads installation has a matching virtual environment, daily archives, reduced contracts, 100 intraday JSON sessions, forecasts, snapshots and runs. A launchd plist targets that installation’s market_monitor --watch. Streamlit health returned ok on localhost:8501. Provider tools absent from chat connector inventory. Verify local gateway independently.
