@@ -24,3 +24,6 @@ select = ["E9","F63","F7","F82"]
 ignore_missing_imports = true
 follow_imports = "skip"
 check_untyped_defs = true
+
+[tool.setuptools.package-data]
+src = ["tv_frontend/*"]

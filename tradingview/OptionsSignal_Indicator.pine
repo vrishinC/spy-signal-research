@@ -1,0 +1,286 @@
+//@version=6
+indicator("OptionsSignal | SPY technical research", overlay = true, max_labels_count = 250)
+
+// Reference indicators only. No model probabilities or order routing.
+// Shared calculations. Keep standalone copies synchronized via tests/test_tv_pine.py.
+if syminfo.ticker != "SPY" or syminfo.prefix != "AMEX" or not chart.is_standard or (timeframe.isintraday and syminfo.session != session.regular)
+    runtime.error("Choose standard AMEX:SPY candles and Regular trading hours.")
+
+bool confirmed = barstate.isconfirmed
+int rsiLength = input.int(14, "RSI length", minval = 2, maxval = 500, group = "Momentum")
+
+// pandas adjust=False starts at the first valid sample. Mask warm-up after smoothing.
+smooth(float sample, float alpha) =>
+    float value = na
+    value := na(value[1]) ? sample : alpha * sample + (1.0 - alpha) * value[1]
+    value
+
+float delta = ta.change(close)
+float avgGain = smooth(math.max(delta, 0), 1.0 / rsiLength)
+float avgLoss = smooth(math.max(-delta, 0), 1.0 / rsiLength)
+float rsiValue = bar_index < rsiLength ? na : avgLoss == 0 ? (avgGain == 0 ? 50.0 : 100.0) : 100.0 - 100.0 / (1 + avgGain / avgLoss)
+// End shared calculations.
+
+// Shared technical state. One vote from EMA alignment, one from momentum.
+int fastLength = input.int(9, "Fast EMA", minval = 2, maxval = 499, group = "Trend")
+int slowLength = input.int(21, "Slow EMA", minval = 3, maxval = 500, group = "Trend")
+if fastLength >= slowLength
+    runtime.error("Fast EMA must be shorter than slow EMA.")
+float fast = ta.ema(close, fastLength)
+float slow = ta.ema(close, slowLength)
+bool ready = confirmed and bar_index >= slowLength - 1 and not na(rsiValue)
+bool bullish = ready and fast > slow and rsiValue > 50
+bool bearish = ready and fast < slow and rsiValue < 50
+bool neutral = ready and not bullish and not bearish
+// End shared technical state.
+
+// Shared range and volume.
+int atrLength = input.int(14, "ATR length", minval = 2, maxval = 500, group = "Range and volume")
+int volLength = input.int(20, "Volume window", minval = 2, maxval = 500, group = "Range and volume")
+float rawAtr = smooth(ta.tr(true), 1.0 / atrLength)
+float atrValue = bar_index >= atrLength - 1 ? rawAtr : na
+float meanVolume = ta.sma(volume, volLength)
+float relativeVolume = meanVolume > 0 ? volume / meanVolume : na
+// End shared range and volume.
+
+bool showEMA = input.bool(true, "Fast and slow EMA", group = "Trend")
+bool showBias = input.bool(true, "Technical state changes", group = "Trend")
+bool tintBars = input.bool(false, "Color bars by technical state", group = "Trend")
+color upColor = input.color(#14B8A6, "Bullish", group = "Trend")
+color downColor = input.color(#FB7185, "Bearish", group = "Trend")
+
+bool show10 = input.bool(false, "SMA 10", group = "Averages")
+bool show20 = input.bool(false, "SMA 20", group = "Averages")
+bool show50 = input.bool(false, "SMA 50", group = "Averages")
+bool show100 = input.bool(false, "SMA 100", group = "Averages")
+bool show200 = input.bool(false, "SMA 200", group = "Averages")
+bool showE50 = input.bool(false, "EMA 50", group = "Averages")
+bool showE200 = input.bool(false, "EMA 200", group = "Averages")
+bool showSession = input.bool(true, "Session VWAP (intraday)", group = "Averages")
+bool showRolling = input.bool(false, "Rolling VWAP (volume window)", group = "Averages")
+bool showBB = input.bool(false, "Bollinger Bands", group = "Envelopes")
+bool showATR = input.bool(false, "ATR bands", group = "Envelopes")
+int basisLength = input.int(20, "SMA basis", minval = 2, maxval = 500, group = "Envelopes")
+float bandK = input.float(2, "Standard deviations", minval = 0.1, group = "Envelopes")
+float atrK = input.float(2, "ATR multiplier", minval = 0.1, group = "Envelopes")
+
+int window = input.int(40, "Pattern and channel lookback", minval = 10, maxval = 500, group = "Levels")
+bool showLevels = input.bool(true, "Prior support and resistance", group = "Levels")
+bool showPrevious = input.bool(false, "Previous daily high, low and close", group = "Levels")
+bool showOpening = input.bool(true, "Opening range", group = "Levels")
+int openingMinutes = input.int(30, "Opening minutes", options = [5, 15, 30, 60], group = "Levels")
+bool showPatterns = input.bool(true, "Breaks, flags and failures", group = "Patterns")
+bool showCandles = input.bool(false, "Candle names", group = "Patterns")
+bool showShapes = input.bool(false, "Swing geometry and trend lines", group = "Patterns")
+int pivotK = input.int(3, "Pivot bars on each side", minval = 1, maxval = 20, group = "Patterns")
+float tolerance = input.float(1.5, "Tolerance (%)", minval = 0.01, group = "Patterns") / 100.0
+
+float sma10 = ta.sma(close, 10)
+float sma20 = ta.sma(close, 20)
+float sma50 = ta.sma(close, 50)
+float sma100 = ta.sma(close, 100)
+float sma200 = ta.sma(close, 200)
+float ema50 = ta.ema(close, 50)
+float ema200 = ta.ema(close, 200)
+float basis = ta.sma(close, basisLength)
+float spread = bandK * ta.stdev(close, basisLength, false)
+float meanTurnover = ta.sma(hlc3 * volume, volLength)
+float rolling = meanVolume > 0 ? meanTurnover / meanVolume : na
+
+// A truncated first session cannot seed the opening range or session VWAP.
+bool intraday = timeframe.isintraday
+int dayOpen = timestamp("America/New_York", year, month, dayofmonth, 9, 30)
+bool firstBar = intraday and time == dayOpen
+float sessionVWAP = ta.vwap(hlc3, firstBar)
+int durationMs = int(timeframe.in_seconds() * 1000)
+int rangeEnd = dayOpen + openingMinutes * 60000
+var int nextOpen = na
+var float rangeTop = na
+var float rangeBottom = na
+if confirmed and intraday
+    if firstBar
+        nextOpen := dayOpen
+        rangeTop := high
+        rangeBottom := low
+    if time == nextOpen and time < rangeEnd and time_close <= rangeEnd and time_close - time == durationMs
+        rangeTop := math.max(rangeTop, high)
+        rangeBottom := math.min(rangeBottom, low)
+        nextOpen := time_close
+bool rangeReady = confirmed and intraday and nextOpen == rangeEnd and time_close >= rangeEnd
+
+// Previous completed daily candle only. The [1] offsets and lookahead mode are a pair.
+float priorHigh = na
+float priorLow = na
+float priorClose = na
+if intraday
+    [ph, pl, pc] = request.security(syminfo.tickerid, "1D", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+    priorHigh := ph
+    priorLow := pl
+    priorClose := pc
+
+plot(confirmed and show10 ? sma10 : na, "SMA 10", #7DD3FC)
+plot(confirmed and show20 ? sma20 : na, "SMA 20", #FBBF24)
+plot(confirmed and show50 ? sma50 : na, "SMA 50", #C084FC)
+plot(confirmed and show100 ? sma100 : na, "SMA 100", #FB7185)
+plot(confirmed and show200 ? sma200 : na, "SMA 200", #94A3B8)
+plot(confirmed and showEMA and bar_index >= fastLength - 1 ? fast : na, "Fast EMA", #38BDF8, 2)
+plot(confirmed and showEMA and bar_index >= slowLength - 1 ? slow : na, "Slow EMA", #FBBF24, 2)
+plot(confirmed and showE50 and bar_index >= 49 ? ema50 : na, "EMA 50", #818CF8)
+plot(confirmed and showE200 and bar_index >= 199 ? ema200 : na, "EMA 200", #F472B6)
+plot(confirmed and showSession and intraday ? sessionVWAP : na, "Session VWAP", #C084FC, 2, style = plot.style_circles)
+plot(confirmed and showRolling ? rolling : na, "Rolling VWAP", #A78BFA)
+plot(confirmed and (showBB or showATR) ? basis : na, "Band basis", color.gray)
+bbHigh = plot(confirmed and showBB ? basis + spread : na, "Bollinger upper", #60A5FA)
+bbLow = plot(confirmed and showBB ? basis - spread : na, "Bollinger lower", #60A5FA)
+fill(bbHigh, bbLow, color.new(#60A5FA, 92))
+plot(confirmed and showATR ? basis + atrK * atrValue : na, "ATR upper", #F472B6)
+plot(confirmed and showATR ? basis - atrK * atrValue : na, "ATR lower", #F472B6)
+plot(confirmed and showPrevious ? priorHigh : na, "Previous high", #94A3B8, style = plot.style_stepline)
+plot(confirmed and showPrevious ? priorLow : na, "Previous low", #94A3B8, style = plot.style_stepline)
+plot(confirmed and showPrevious ? priorClose : na, "Previous close", #F8FAFC, style = plot.style_stepline)
+plot(rangeReady and showOpening ? rangeTop : na, "Opening high", #2DD4BF, style = plot.style_linebr)
+plot(rangeReady and showOpening ? rangeBottom : na, "Opening low", #F97316, style = plot.style_linebr)
+plot(confirmed ? rsiValue : na, "RSI", display = display.data_window)
+plot(confirmed ? atrValue : na, "ATR", display = display.data_window)
+plot(confirmed ? relativeVolume : na, "Relative volume", display = display.data_window)
+plot(ready ? (bullish ? 1 : bearish ? -1 : 0) : na, "Technical state", display = display.data_window)
+barcolor(tintBars and ready ? (bullish ? upColor : bearish ? downColor : color.gray) : na)
+plotshape(showBias and bullish and not bullish[1], "Bullish technical", shape.triangleup, location.belowbar, upColor, size = size.tiny)
+plotshape(showBias and bearish and not bearish[1], "Bearish technical", shape.triangledown, location.abovebar, downColor, size = size.tiny)
+plotshape(showBias and neutral and not neutral[1], "Neutral technical", shape.diamond, location.belowbar, color.yellow, size = size.tiny)
+
+// Causal subset of src/chart_patterns.py. All labels use the confirmation bar.
+bool mature = confirmed and bar_index >= window
+float resistance = ta.highest(high[1], window)
+float support = ta.lowest(low[1], window)
+bool breakUp = mature and close > resistance
+bool breakDown = mature and close < support
+bool failedUp = mature and high > resistance and close < resistance
+bool failedDown = mature and low < support and close > support
+plot(mature and showLevels ? resistance : na, "Prior resistance", color.new(#FB7185, 35), style = plot.style_stepline)
+plot(mature and showLevels ? support : na, "Prior support", color.new(#14B8A6, 35), style = plot.style_stepline)
+
+float pole = close[10] / close[20] - 1
+float slope = (ta.linreg(close, 10, 0) - ta.linreg(close, 10, 1)) / close
+float width = ta.highest(close, 10) / ta.lowest(close, 10) - 1
+bool bullFlag = mature and pole > 0.04 and slope > -0.003 and slope < 0 and width < math.abs(pole)
+bool bearFlag = mature and pole < -0.04 and slope > 0 and slope < 0.003 and width < math.abs(pole)
+float channelWidth = ta.highest(high, window) / ta.lowest(low, window) - 1
+bool compact = mature and channelWidth < 2 * tolerance
+
+float body = math.abs(close - open)
+float upperWick = high - math.max(close, open)
+float lowerWick = math.min(close, open) - low
+bool doji = mature and high > low and body <= 0.1 * (high - low)
+bool hammer = mature and body > 0 and lowerWick >= 2 * body and upperWick <= body
+bool star = mature and body > 0 and upperWick >= 2 * body and lowerWick <= body
+bool bullEngulf = mature and close > open and close[1] < open[1] and close >= open[1] and open <= close[1]
+bool bearEngulf = mature and close < open and close[1] > open[1] and close <= open[1] and open >= close[1]
+bool inside = mature and high < high[1] and low > low[1]
+bool outside = mature and high > high[1] and low < low[1]
+
+// Strict to the left and inclusive to the right to match Python's pivot tie break.
+swing(float price, simple int k, simple int span) =>
+    float leftMax = ta.highest(price[k + 1], k)
+    float rightMax = ta.highest(price, k)
+    bool pivot = barstate.isconfirmed and bar_index >= k * 2 and price[k] > leftMax and price[k] >= rightMax
+    float b = ta.valuewhen(pivot, price[k], 0)
+    float a = ta.valuewhen(pivot, price[k], 1)
+    int ib = ta.valuewhen(pivot, bar_index - k, 0)
+    int ia = ta.valuewhen(pivot, bar_index - k, 1)
+    float rate = ia >= bar_index - span ? (b - a) / (ib - ia) : na
+    [rate / close, b + rate * (bar_index - ib)]
+
+[highSlope, highLine] = swing(high, pivotK, window)
+[negLowSlope, negLowLine] = swing(-low, pivotK, window)
+float lowSlope = -negLowSlope
+float flat = tolerance / window
+bool ascending = mature and math.abs(highSlope) < flat and lowSlope > flat
+bool descending = mature and highSlope < -flat and math.abs(lowSlope) < flat
+bool symmetrical = mature and highSlope < -flat and lowSlope > flat
+bool rising = mature and lowSlope > highSlope and highSlope > flat
+bool falling = mature and highSlope < lowSlope and lowSlope < -flat
+bool parallel = mature and math.abs(highSlope - lowSlope) < flat and highSlope * lowSlope > 0
+bool pennantUp = symmetrical and pole > 0.04
+bool pennantDown = symmetrical and pole < -0.04
+plot(mature and showShapes ? highLine : na, "Projected swing highs", #FB7185, style = plot.style_linebr)
+plot(mature and showShapes ? -negLowLine : na, "Projected swing lows", #14B8A6, style = plot.style_linebr)
+
+string breaks = (breakUp ? "Breakout\n" : "") + (breakDown ? "Breakdown\n" : "") +
+  (failedUp ? "Failed breakout\n" : "") + (failedDown ? "Failed breakdown\n" : "") +
+  (bullFlag and not bullFlag[1] ? "Bull flag\n" : "") + (bearFlag and not bearFlag[1] ? "Bear flag\n" : "")
+string candles = (doji ? "Doji\n" : "") + (hammer ? "Hammer\n" : "") + (star ? "Shooting star\n" : "") +
+  (bullEngulf ? "Bull engulfing\n" : "") + (bearEngulf ? "Bear engulfing\n" : "") +
+  (inside ? "Inside bar\n" : "") + (outside ? "Outside bar\n" : "")
+string geometry = (ascending and not ascending[1] ? "Ascending triangle\n" : "") +
+  (descending and not descending[1] ? "Descending triangle\n" : "") +
+  (symmetrical and not symmetrical[1] ? "Symmetrical triangle\n" : "") +
+  (rising and not rising[1] ? "Rising wedge\n" : "") + (falling and not falling[1] ? "Falling wedge\n" : "") +
+  (parallel and not parallel[1] ? "Trend channel\n" : "") + (compact and not compact[1] ? "Consolidation\n" : "") +
+  (pennantUp and not pennantUp[1] ? "Bull pennant\n" : "") + (pennantDown and not pennantDown[1] ? "Bear pennant\n" : "")
+string caption = (showPatterns ? breaks : "") + (showCandles ? candles : "") + (showShapes ? geometry : "")
+if mature and caption != ""
+    string detail = "Confirmed " + str.format_time(time_close, "yyyy-MM-dd HH:mm", "America/New_York") + " ET\nRelative volume " + str.tostring(relativeVolume, "#.##")
+    label.new(bar_index, high, str.trim(caption), yloc = yloc.abovebar, style = label.style_label_down, color = #334155, textcolor = color.white, size = size.small, tooltip = detail)
+
+// The settings affect native conditions and optional research JSON independently of plot visibility.
+bool biasAlerts = input.bool(true, "Technical state changes", group = "Alerts")
+bool breakAlerts = input.bool(true, "Breakouts and breakdowns", group = "Alerts")
+bool patternAlerts = input.bool(false, "Patterns (all families except range breaks)", group = "Alerts")
+bool maAlerts = input.bool(true, "EMA crosses", group = "Alerts")
+bool rsiAlerts = input.bool(true, "RSI enters extreme", group = "Alerts")
+float upperRSI = input.float(70, "Upper RSI", minval = 51, maxval = 99, group = "Alerts")
+float lowerRSI = input.float(30, "Lower RSI", minval = 1, maxval = 49, group = "Alerts")
+bool volumeAlerts = input.bool(true, "Relative volume crosses above", group = "Alerts")
+float volumeLimit = input.float(1.2, "Volume multiple", minval = 0.1, group = "Alerts")
+bool volatilityAlerts = input.bool(true, "ATR % crosses above", group = "Alerts")
+float atrLimit = input.float(0.3, "ATR threshold (% of close)", minval = 0.001, group = "Alerts")
+bool sendJSON = input.bool(false, "Enable research JSON (5m only)", group = "Alerts")
+
+bool crossUp = ta.crossover(fast, slow)
+bool crossDown = ta.crossunder(fast, slow)
+bool over = ta.crossover(rsiValue, upperRSI)
+bool under = ta.crossunder(rsiValue, lowerRSI)
+bool volumeSpike = ta.crossover(relativeVolume, volumeLimit)
+bool atrSpike = ta.crossover(100 * atrValue / close, atrLimit)
+bool maEvent = confirmed and maAlerts and bar_index >= slowLength and (crossUp or crossDown)
+bool rsiEvent = confirmed and rsiAlerts and (over or under)
+bool volumeEvent = confirmed and volumeAlerts and volumeSpike
+bool volatilityEvent = confirmed and volatilityAlerts and atrSpike
+bool patternEvent = mature and patternAlerts and (candles != "" or geometry != "" or failedUp or failedDown or (bullFlag and not bullFlag[1]) or (bearFlag and not bearFlag[1]))
+
+alertcondition(biasAlerts and bullish and not bullish[1], "Technical bullish", "SPY technical state turned bullish at {{close}}")
+alertcondition(biasAlerts and bearish and not bearish[1], "Technical bearish", "SPY technical state turned bearish at {{close}}")
+alertcondition(biasAlerts and neutral and not neutral[1], "Technical neutral", "SPY technical state turned neutral at {{close}}")
+alertcondition(breakAlerts and breakUp, "Range breakout", "SPY closed above prior resistance at {{close}}")
+alertcondition(breakAlerts and breakDown, "Range breakdown", "SPY closed below prior support at {{close}}")
+alertcondition(patternEvent, "Pattern confirmed", "SPY technical pattern at {{close}}. Inspect pattern labels.")
+alertcondition(maEvent and crossUp, "Fast EMA crossed above", "SPY fast EMA crossed above slow at {{close}}")
+alertcondition(maEvent and crossDown, "Fast EMA crossed below", "SPY fast EMA crossed below slow at {{close}}")
+alertcondition(rsiEvent and over, "RSI crossed above upper", "SPY RSI crossed above upper threshold at {{close}}")
+alertcondition(rsiEvent and under, "RSI crossed below lower", "SPY RSI crossed below lower threshold at {{close}}")
+alertcondition(volumeEvent, "Relative volume spike", "SPY relative volume crossed above threshold at {{close}}")
+alertcondition(volatilityEvent, "ATR spike", "SPY ATR percentage crossed above threshold at {{close}}")
+
+utc(int stamp) =>
+    str.format_time(stamp, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC")
+
+emitResearch(string kind) =>
+    string eventId = "SPY-5-" + str.tostring(time_close) + "-" + kind
+    string payload = '{"event_id":"' + eventId + '","symbol":"SPY","timeframe":"5","bar_timestamp":"' + utc(time_close) + '","alert_timestamp":"' + utc(timenow) + '","event_type":"' + kind + '","reference_price":' + str.tostring(close, format.mintick) + ',"indicator_version":"1.0.0"}'
+    alert(payload, alert.freq_all)
+
+// One call per event category, only on the closing tick. timenow never affects historical calculations.
+if sendJSON and confirmed and barstate.isrealtime and timeframe.period == "5" and session.ismarket and timenow >= time_close and timenow - time_close <= 120000
+    if breakAlerts and (breakUp or breakDown)
+        emitResearch("breakout")
+    if maEvent
+        emitResearch("ma_crossover")
+    if patternEvent
+        emitResearch("pattern_confirmation")
+    if rsiEvent
+        emitResearch("rsi_threshold")
+    if volumeEvent
+        emitResearch("volume_anomaly")
+    if volatilityEvent
+        emitResearch("volatility_event")

@@ -32,6 +32,12 @@ PAGES = [
 
 
 def navigation(experiment=False):
+    if not experiment:
+        terminal = bool(os.getenv("OPTIONSSIGNAL_MANAGED") or (DATA/"bar_receipts").is_dir() or st.query_params.get("terminal")=="1")
+        if st.sidebar.toggle("Chart workspace", value=terminal, key="chart_workspace"):
+            from .tv_terminal import navigation as terminal_navigation
+
+            return terminal_navigation(DATA)
     page = st.sidebar.radio(
         "OptionsSignal", PAGES, index=PAGES.index("Experiments") if experiment else 0
     )

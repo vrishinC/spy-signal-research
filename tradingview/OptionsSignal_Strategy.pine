@@ -1,0 +1,55 @@
+//@version=6
+strategy("OptionsSignal | SPY technical simulation", overlay = true, initial_capital = 10000, currency = currency.USD,
+    default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0, margin_long = 100,
+    commission_type = strategy.commission.cash_per_contract, commission_value = 0.005, slippage = 8,
+    calc_on_order_fills = false, calc_on_every_tick = false, process_orders_on_close = false)
+
+// Shared calculations. Keep standalone copies synchronized via tests/test_tv_pine.py.
+if syminfo.ticker != "SPY" or syminfo.prefix != "AMEX" or not chart.is_standard or (timeframe.isintraday and syminfo.session != session.regular)
+    runtime.error("Choose standard AMEX:SPY candles and Regular trading hours.")
+
+bool confirmed = barstate.isconfirmed
+int rsiLength = input.int(14, "RSI length", minval = 2, maxval = 500, group = "Momentum")
+
+// pandas adjust=False starts at the first valid sample. Mask warm-up after smoothing.
+smooth(float sample, float alpha) =>
+    float value = na
+    value := na(value[1]) ? sample : alpha * sample + (1.0 - alpha) * value[1]
+    value
+
+float delta = ta.change(close)
+float avgGain = smooth(math.max(delta, 0), 1.0 / rsiLength)
+float avgLoss = smooth(math.max(-delta, 0), 1.0 / rsiLength)
+float rsiValue = bar_index < rsiLength ? na : avgLoss == 0 ? (avgGain == 0 ? 50.0 : 100.0) : 100.0 - 100.0 / (1 + avgGain / avgLoss)
+// End shared calculations.
+
+// Shared technical state. One vote from EMA alignment, one from momentum.
+int fastLength = input.int(9, "Fast EMA", minval = 2, maxval = 499, group = "Trend")
+int slowLength = input.int(21, "Slow EMA", minval = 3, maxval = 500, group = "Trend")
+if fastLength >= slowLength
+    runtime.error("Fast EMA must be shorter than slow EMA.")
+float fast = ta.ema(close, fastLength)
+float slow = ta.ema(close, slowLength)
+bool ready = confirmed and bar_index >= slowLength - 1 and not na(rsiValue)
+bool bullish = ready and fast > slow and rsiValue > 50
+bool bearish = ready and fast < slow and rsiValue < 50
+bool neutral = ready and not bullish and not bearish
+// End shared technical state.
+
+if not timeframe.isminutes or timeframe.multiplier != 5
+    runtime.error("Use regular-session 5-minute SPY candles.")
+
+// Calendar metadata only. A live order is never routed. Missing bars can delay a simulated fill.
+int sessionEnd = time_close("1D")
+bool mayHold = session.ismarket and not na(sessionEnd) and time_close < sessionEnd - 10 * 60000
+bool enterLong = bullish and mayHold and strategy.position_size == 0
+bool exitLong = confirmed and strategy.position_size > 0 and (not mayHold or not bullish)
+if enterLong
+    strategy.entry("SPY sim", strategy.long, qty = 1, disable_alert = true)
+if exitLong
+    strategy.close("SPY sim", disable_alert = true)
+
+plot(ready ? fast : na, "Fast EMA", color.aqua)
+plot(ready ? slow : na, "Slow EMA", color.orange)
+plotshape(enterLong, "Simulated entry decision", shape.circle, location.belowbar, color.teal, size = size.tiny)
+plotshape(exitLong, "Simulated exit decision", shape.circle, location.abovebar, color.orange, size = size.tiny)

@@ -1,13 +1,9 @@
 # Troubleshooting
 
-| Symptom | Action |
-| --- | --- |
-| The dashboard shows older pages | Check the process working directory with lsof. The running copy may use another checkout. Stop that instance deliberately before switching the same port. |
-| Daily issue missing | Compare the expected session with both last observed dates and inspect abstentions. Wait for a complete single-provider series. Never fill the gap with an intraday price. |
-| Book warning | Inspect session attribution, timestamp, crossed levels and audit category. Preserve the original receipt locally. |
-| Observer reports a duplicate | Check make status and the running job owner. Stop only the intended observer using make stop. |
-| Worker idle after sleep | Check the last tick, collector snapshot and network. Restart one observer after confirming no active lock. Preserve missing decisions. |
-| Experiment checksum mismatch | Restore a trusted matching artifact and source, or freeze a new version. Preserve earlier results. |
-| Ledger fails reconciliation | Halt simulation, preserve the database and audit a separate copy. Never patch historical balances. |
-| Provider unavailable | Check CLI discovery with the allowlist and provider authentication. Avoid printing login material. Continue offline analysis. |
-| Font cache warning | Set MPLCONFIGDIR to a writable local cache for chart generation. The calendar package also emits NumPy timedelta deprecations on this lockfile. |
+* **No dashboard** — From the managed checkout run `make status`, then `make dashboard`. If the registered process is unresponsive, use `.venv/bin/python -m scripts.services restart dashboard`. Reload the browser. Do not launch another collector.
+* **Missing intervals** — Inspect System Health and the last heartbeat. Keep this Mac powered, logged in and open during the market session. An idle-sleep assertion cannot prevent lid closure, forced sleep or shutdown. Wake is configured for 08:30 ET weekdays on this Eastern-time installation. Verify after travel or a clock change. Unknown causes stay unknown without evidence.
+* **Chart looks empty** — Check time range, resolution, symbol, study warm-up and saved bar receipts. The daily series can lag while intraday data is current. Reset zoom and inspect the last timestamp.
+* **Missing prediction** — Check the selected scope, model version and filters, eligibility and forecast timeline. Never patch an issue timestamp to fill a gap.
+* **Blank option metrics or AUC** — Quotes must align, and classification metrics need sufficient settled outcomes and classes. Check the reported horizon and session count.
+* **Model validation error** — Preserve the original registry, dependency pins and source hashes. Do not bypass checks or replace the frozen model to force a display.
+* **Pine or alerts** — See [native setup](PINE_SCRIPT_SETUP.md) and [local receiver requirements](WEBHOOK_SETUP.md). Keep port 8501 private.

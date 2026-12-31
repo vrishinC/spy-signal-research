@@ -8,6 +8,7 @@ import pandas as pd
 
 from .experiments import digest
 from .intraday import probability_up
+from .tv_telemetry import stage
 from .nexus_live import LiveDataError
 from .providers.base_provider import Gateway, Unavailable, fresh, now, stamp
 from .providers.provider_manager import ProviderManager
@@ -80,17 +81,21 @@ def confirmed(rows, session, cutoff):
 
 
 def score(rows, session, cutoff, issued):
-    slot = confirmed(rows, session, cutoff)
+    with stage(2, "Robinhood · completed prefix", len(rows)):
+        slot = confirmed(rows, session, cutoff)
     model = json.loads(MODEL.read_text())
     day = str(slot.date())
-    if day <= model["trained_through"] or not cutoff <= issued < min(
-        session.market_close, slot + BAR
-    ):
-        raise Unavailable("Ineligible intraday timestamp")
-    price = rows[-1]["values"]["close"]
-    anchor = rows[0]["values"]["close"]
-    left = (session.market_close - slot).total_seconds() / 60
-    p = probability_up(model, price, anchor, left)
+    with stage(11, "Training cutoff and exchange clock", 1):
+        if day <= model["trained_through"] or not cutoff <= issued < min(
+            session.market_close, slot + BAR
+        ):
+            raise Unavailable("Ineligible intraday timestamp")
+    with stage(3, "Price and time inputs", len(rows)):
+        price = rows[-1]["values"]["close"]
+        anchor = rows[0]["values"]["close"]
+        left = (session.market_close - slot).total_seconds() / 60
+    with stage(9, "Frozen intraday logistic", 1):
+        p = probability_up(model, price, anchor, left)
     return dict(
         forecast_id=f"final-{slot.isoformat()}",
         target_date=day,
@@ -129,12 +134,14 @@ def poll(session, paper=False, root=DATA):
         raise IntradayFeedError("MCP connection or authorization failed") from None
     try:
         manager = ProviderManager(RobinhoodProvider(gateway))
-        rows = manager.get(
-            "equity", "robinhood", interval="5minute", start=day, end=day
-        )
-        if not rows:
-            reason = manager.audit[-1].get("error") if manager.audit else None
-            raise IntradayFeedError(reason)
+        with stage(1, "Robinhood MCP") as event:
+            rows = manager.get(
+                "equity", "robinhood", interval="5minute", start=day, end=day
+            )
+            if not rows:
+                reason = manager.audit[-1].get("error") if manager.audit else None
+                raise IntradayFeedError(reason)
+            event["count"] = len(rows)
     finally:
         gateway.client.close()
     cutoff = now()
@@ -153,9 +160,12 @@ def poll(session, paper=False, root=DATA):
 
         # A fixed one-cent proxy spread. Do not mix proxy ticks with quoted books.
         mid = forecast["price"]
-        if (cutoff - stamp(forecast["bar_end"])).total_seconds() > 120 or rows[-1][
-            "values"
-        ]["volume"] < 1:
+        with stage(12, "Paper lag and volume gate", 1) as check:
+            rejected = (
+                cutoff - stamp(forecast["bar_end"])
+            ).total_seconds() > 120 or rows[-1]["values"]["volume"] < 1
+            check["result"] = "Abstain" if rejected else "Eligible for ledger checks"
+        if rejected:
             forecast["paper"] = "Abstained. Delayed or empty bar."
         else:
             account = PaperBook(root / "paper.sqlite")
@@ -164,19 +174,21 @@ def poll(session, paper=False, root=DATA):
                 signals["technical"] = bool(
                     mid > np.mean([x["values"]["close"] for x in rows[-4:-1]])
                 )
-            account.step(
-                forecast["bar_end"],
-                mid - 0.005,
-                mid + 0.005,
-                signals,
-                available=forecast["issued_at_utc"],
-                source="candle_proxy",
-                halt=(root / "HALT").exists(),
-            )
+            with stage(13, "PaperBook · conditional decisions", len(signals)):
+                account.step(
+                    forecast["bar_end"],
+                    mid - 0.005,
+                    mid + 0.005,
+                    signals,
+                    available=forecast["issued_at_utc"],
+                    source="candle_proxy",
+                    halt=(root / "HALT").exists(),
+                )
             forecast["paper"] = (
                 "Candle proxy. One-cent assumed spread and next eligible tick."
             )
-    return publish(path, forecast)
+    with stage(14, "Intraday archive", 1):
+        return publish(path, forecast)
 
 
 def settle(report, root=DATA):

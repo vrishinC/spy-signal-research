@@ -1,0 +1,75 @@
+//@version=6
+indicator("OptionsSignal | SPY technical pane", overlay = false, precision = 5)
+string mode = input.string("RSI", "Panel", options = ["RSI", "MACD", "ATR", "ATR %", "Volume", "Relative volume", "ADX", "OBV", "Realized volatility %"])
+int macdFast = input.int(12, "Fast length", minval = 2, maxval = 499, group = "MACD")
+int macdSlow = input.int(26, "Slow length", minval = 3, maxval = 500, group = "MACD")
+int macdSignal = input.int(9, "Signal length", minval = 2, maxval = 500, group = "MACD")
+if macdFast >= macdSlow
+    runtime.error("Fast MACD must be shorter than slow MACD.")
+// Shared calculations. Keep standalone copies synchronized via tests/test_tv_pine.py.
+if syminfo.ticker != "SPY" or syminfo.prefix != "AMEX" or not chart.is_standard or (timeframe.isintraday and syminfo.session != session.regular)
+    runtime.error("Choose standard AMEX:SPY candles and Regular trading hours.")
+
+bool confirmed = barstate.isconfirmed
+int rsiLength = input.int(14, "RSI length", minval = 2, maxval = 500, group = "Momentum")
+
+// pandas adjust=False starts at the first valid sample. Mask warm-up after smoothing.
+smooth(float sample, float alpha) =>
+    float value = na
+    value := na(value[1]) ? sample : alpha * sample + (1.0 - alpha) * value[1]
+    value
+
+float delta = ta.change(close)
+float avgGain = smooth(math.max(delta, 0), 1.0 / rsiLength)
+float avgLoss = smooth(math.max(-delta, 0), 1.0 / rsiLength)
+float rsiValue = bar_index < rsiLength ? na : avgLoss == 0 ? (avgGain == 0 ? 50.0 : 100.0) : 100.0 - 100.0 / (1 + avgGain / avgLoss)
+// End shared calculations.
+
+// Shared range and volume.
+int atrLength = input.int(14, "ATR length", minval = 2, maxval = 500, group = "Range and volume")
+int volLength = input.int(20, "Volume window", minval = 2, maxval = 500, group = "Range and volume")
+float rawAtr = smooth(ta.tr(true), 1.0 / atrLength)
+float atrValue = bar_index >= atrLength - 1 ? rawAtr : na
+float meanVolume = ta.sma(volume, volLength)
+float relativeVolume = meanVolume > 0 ? volume / meanVolume : na
+// End shared range and volume.
+
+float diff = ta.ema(close, macdFast) - ta.ema(close, macdSlow)
+float lineValue = bar_index >= macdSlow - 1 ? diff : na
+float signalRaw = smooth(lineValue, 2.0 / (macdSignal + 1))
+float signal = bar_index >= macdSlow + macdSignal - 2 ? signalRaw : na
+float histogram = lineValue - signal
+int adxLength = input.int(14, "ADX and DI length", minval = 2, maxval = 500)
+int rvLength = input.int(20, "Realized volatility length", minval = 2, maxval = 500)
+[plusDI, minusDI, adxValue] = ta.dmi(adxLength, adxLength)
+float realized = ta.stdev(close / close[1] - 1, rvLength, false)
+float obv = ta.cum(nz(math.sign(delta)) * volume)
+
+float trace = switch mode
+    "RSI" => rsiValue
+    "ATR" => atrValue
+    "ATR %" => 100 * atrValue / close
+    "ADX" => adxValue
+    "OBV" => obv
+    "Realized volatility %" => 100 * realized
+    => na
+float columns = switch mode
+    "MACD" => histogram
+    "Volume" => volume
+    "Relative volume" => relativeVolume
+    => na
+bool macdMode = mode == "MACD" and confirmed
+color columnColor = (macdMode ? histogram >= 0 : close >= open) ? #14B8A6 : #FB7185
+
+plot(confirmed ? columns : na, "Histogram or volume", color.new(columnColor, 20), style = plot.style_columns)
+plot(confirmed ? trace : na, "Selected measure", #38BDF8, 2)
+plot(macdMode ? lineValue : na, "MACD", #38BDF8, 2)
+plot(macdMode ? signal : na, "Signal", #FBBF24, 2)
+plot(confirmed and mode == "Relative volume" ? 1 : na, "Average volume ratio", color.silver)
+plot(confirmed and mode == "RSI" ? 70 : na, "RSI 70", #FB7185)
+plot(confirmed and mode == "RSI" ? 50 : na, "RSI 50", color.gray)
+plot(confirmed and mode == "RSI" ? 30 : na, "RSI 30", #14B8A6)
+plot(confirmed ? lineValue / close : na, "MACD / close", display = display.data_window)
+plot(confirmed ? histogram / close : na, "Histogram / close", display = display.data_window)
+plot(confirmed ? atrValue / close : na, "ATR / close", display = display.data_window)
+plot(confirmed ? realized : na, "Return sample deviation", display = display.data_window)

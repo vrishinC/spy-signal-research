@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsSignal · Price and event history</title>
+<link rel="stylesheet" href="./chart.css">
+<script defer src="./lightweight-charts.standalone.production.js"></script>
+<script defer src="./chart.js"></script>
+</head>
+<body>
+<main id="terminal">
+  <header>
+    <strong id="title">Price history</strong>
+    <span id="zone"></span>
+    <div class="controls">
+      <button id="minus" aria-label="Zoom out" title="Zoom out">−</button>
+      <button id="plus" aria-label="Zoom in" title="Zoom in">+</button>
+      <button id="reset" title="Reset zoom and price scales">Reset</button>
+      <button id="png" title="Save chart image with annotations">PNG</button>
+      <button id="csv" title="Save visible candles and indicators in UTC">CSV</button>
+      <button id="expand" title="Full screen">Expand</button>
+    </div>
+  </header>
+  <section id="values" aria-label="OHLC and volume under cursor"></section>
+  <div id="overlays" tabindex="0" aria-label="Overlay values under cursor"></div>
+  <div id="plot" tabindex="0" role="region" aria-label="Interactive chart. Arrow keys pan, plus and minus zoom, Home resets."></div>
+  <div id="empty" role="status">Loading chart…</div>
+  <div id="tooltip" hidden></div>
+  <section id="events">
+    <select id="choose" aria-label="Inspect a chart event"></select>
+    <div id="key"></div>
+  </section>
+  <section id="detail" hidden aria-live="polite"></section>
+  <footer>
+    <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView, Inc.</a>
+    <span id="count"></span>
+  </footer>
+</main>
+</body>
+</html>

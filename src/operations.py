@@ -226,9 +226,13 @@ def session_coverage(t, schedule, root):
 
 def tick(source, paper=False, force=False):
     t = now()
+    from .tv_telemetry import stage
+
     tasks, clock = plan(t)
     try:
-        report = snapshot(source, root=DATA)
+        with stage(1, "Collector snapshot") as event:
+            report = snapshot(source, root=DATA)
+            event["count"] = len(report.get("rows", []))
     except (FileNotFoundError, Unavailable, ValueError, KeyError):
         # The intraday endpoint is independent of the after-close collector.
         if "intraday" in tasks:
@@ -408,7 +412,15 @@ def watch(source, paper, once=False):
             try:
                 if mac:
                     mac.prepare()
-                status = tick(source, paper, once)
+                from .tv_telemetry import cycle
+
+                with cycle(DATA) as record:
+                    status = tick(source, paper, once)
+                    record.update(
+                        tasks=status.get("tasks", []),
+                        errors=status.get("errors", []),
+                        forecast=status.get("intraday") or status.get("issued"),
+                    )
                 log.info(json.dumps(status))
                 if once:
                     print(json.dumps(status, indent=2))

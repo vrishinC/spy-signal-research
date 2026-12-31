@@ -132,21 +132,27 @@ def daily(report, root=DATA, registry=REGISTRY):
         and x["symbol"] == "SPY"
         and x["precision"] == "session"
     ]
-    p = prices(rows, cutoff)
+    from .tv_telemetry import stage
+
+    with stage(2, "Daily validation and normalization", len(rows)):
+        p = prices(rows, cutoff)
     target, opened, _ = next_session(p.index[-1], cutoff)
     path = root / "shadow" / version / (str(target.date()) + ".json")
     if path.exists():
         return json.loads(path.read_text())
-    feature = inference_frame(p, bundle, cutoff).tail(1)
+    with stage(4, "Daily feature matrix including patterns", len(p)):
+        feature = inference_frame(p, bundle, cutoff).tail(1)
     pipeline = bundle["probability_model"]["estimator"]
     effects = pipeline[0].transform(feature)[0] * pipeline[1].coef_[0]
     issued = now()
     if issued >= opened or stamp(selected["selected_at"]) > cutoff:
         raise Unavailable("Pre-open window closed or selection not yet valid")
-    forecast = make_forecast(p, bundle, meta["artifact_sha256"], issued, None)
+    with stage(9, "Frozen daily logistic", 1):
+        forecast = make_forecast(p, bundle, meta["artifact_sha256"], issued, None)
     if now() >= opened:
         raise LiveDataError("Forecast completed after open")
-    reg = regimes(p).iloc[-1]
+    with stage(8, "Daily price regimes", len(p)):
+        reg = regimes(p).iloc[-1]
     # Extend the frozen training counts only with labels available by issuance.
     later = p.loc[p.index > pd.Timestamp(bundle["specification"]["training_label_end"])]
     counts = meta.get("prior_counts")
@@ -181,7 +187,8 @@ def daily(report, root=DATA, registry=REGISTRY):
         status="SHADOW",
         validation="experimental",
     )
-    return publish(path, forecast)
+    with stage(14, "Daily archive", 1):
+        return publish(path, forecast)
 
 
 def evaluate_shadow(report, root=DATA):
