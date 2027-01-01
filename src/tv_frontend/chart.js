@@ -71,6 +71,14 @@ function connect() {
   const TV = window.LightweightCharts;
   const teal = "#36d8b1", red = "#ff7885";
   const kinds = {
+    equityUp:["↑",teal,"Buy SPY"], equityDown:["↓",red,"Sell SPY"],
+    longCall:["BC",teal,"Buy call"], longPut:["BP",red,"Buy put"],
+    covered:["SC","#ffa44e","Covered call"], secured:["SP","#7dbfff","Secured put"],
+    bullCall:["C+",teal,"Bull call"], bearPut:["P−",red,"Bear put"],
+    bullPut:["PC","#7dbfff","Put credit"], bearCall:["CC","#ffa44e","Call credit"],
+    exit:["EXIT","#d199ff","Close"], profit:["TP","#d199ff","Take profit"], stop:["SL","#d199ff","Stop"],
+    hold:["H","#aecee9","Hold"],wait:["WAIT","#ffd361","No trade"], unavailable:["–","#a9b8ce","Unavailable"],
+    correct:["✓",teal,"Correct"], incorrect:["×",red,"Incorrect"],
     bull: ["▲", teal, "Bullish"], bear: ["▼", red, "Bearish"], neutral: ["◆", "#ffd361", "Neutral"],
     abstain: ["●", "#a9b8ce", "Abstain"], pattern: ["✦", "#c7a4ff", "Pattern"],
     buy: ["B", "#87f2e6", "Sim buy"], sell: ["S", "#ffb997", "Sim sell"],
@@ -133,6 +141,13 @@ function connect() {
   function background(ctx, width, height) {
     const x = t => chart.timeScale().timeToCoordinate(t);
     const y = v => price.priceToCoordinate(v);
+    for (const block of data.regimeBands || []) {
+      const a=x(block.start), b=x(block.end);
+      if (a!==null && b!==null) {
+        ctx.fillStyle=block.color;
+        ctx.fillRect(a,0,b-a,height);
+      }
+    }
     ctx.setLineDash([3, 4]);
     ctx.strokeStyle = "#405575";
     ctx.beginPath();
@@ -180,21 +195,33 @@ function connect() {
       const x = chart.timeScale().timeToCoordinate(e.anchor);
       if (x === null || x < 0 || x > width) continue;
       const bar = bars.get(e.anchor);
-      const below = ["bull","buy","decision","open"].includes(e.kind);
+      const below = ["bull","buy","decision","open","equityUp","longCall","bullCall","bullPut"].includes(e.kind);
       const slot = e.anchor + ":" + below;
       const row = slots.get(slot) || 0;
       slots.set(slot, row + 1);
       const base = bar ? price.priceToCoordinate(below ? bar.low : bar.high) : height / 2;
       if (base === null || base < 0 || base > height) continue;
-      const y = Math.max(10, Math.min(height - 10, base + (below ? 1 : -1) * (14 + 16 * row)));
+      let y=base+(below ? 1 : -1)*(14+16*row);
       const [symbol, color] = kinds[e.kind] || kinds.abstain;
+      const radius=ctx.measureText(symbol).width/2+3;
+      y=Math.max(10,Math.min(height-10,y));
+      const clashes=() => hits.some(h => Math.abs(h.x-x)<radius+h.radius && Math.abs(h.y-y)<15);
+      if (clashes()) {
+        const first=y;
+        for(let n=1;n<=4;n++){
+          y=first+(below ? 1 : -1)*16*n;
+          if(y<9 || y>height-9 || Math.abs(y-base)>75) {y=first;break;}
+          if(!clashes()) break;
+        }
+        if(clashes() && selected!==e.id) continue;
+      }
       ctx.fillStyle = color;
       ctx.strokeText(symbol, x, y); ctx.fillText(symbol, x, y);
       if (selected === e.id) {
         ctx.save(); ctx.lineWidth = 1; ctx.strokeStyle = color;
         ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
       }
-      hits.push({x, y, e});
+      hits.push({x, y, e, radius});
     }
   }
 
@@ -486,6 +513,7 @@ function connect() {
     for (const e of [...data.events].reverse()) {
       choose.add(new Option(labels.event(e.time) + "  " + e.name, e.id));
     }
+    if (data.followLatest) selected=undefined;
     inspect(data.events.find(e => e.id === selected));
   }
   let priceRows = [];

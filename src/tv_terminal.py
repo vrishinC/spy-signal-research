@@ -33,7 +33,7 @@ DEFAULTS = dict(
     timeframe="5m",
     overlays=["EMA 9", "EMA 21", "VWAP"],
     panels=["Volume", "Probability"],
-    patterns=[],
+    patterns=["range_breakout", "range_breakdown"],
     timezone=ET,
     height=510,
     period=34,
@@ -213,7 +213,7 @@ def summary(row, prior, tz):
     ref = prior.get("probability_up") if prior else None
     change = "—" if ref is None else f"{100 * (p - ref):+.2f} pp"
     diff = "—" if b is None else f"{100 * (p - b):+.2f} pp"
-    title = "Daily" if row["scope"] == "Daily" else "Intraday"
+    title = row["scope"]
     st.markdown(
         f"""<div class="kicker">{title} · probability up</div><div class="prob">{p:.2%}</div>
     <div class="split"><span class="mint">Up {p:.2%}</span><span class="rose">Down / flat {1 - p:.2%}</span></div>
@@ -225,9 +225,10 @@ def summary(row, prior, tz):
     st.caption(
         f"{row.get('model', '—')} · {str(row.get('model_version', ''))[:9]}  \n{sig.issue(row).tz_convert(tz):%b %d · %H:%M:%S %Z}  \n{row.get('horizon', '—')}"
     )
-    st.markdown(
-        "**Regime** · " + (", ".join(row.get("regimes") or []) or "Unclassified")
-    )
+    if row.get("regimes"):
+        st.markdown("**Recorded regime** · " + ", ".join(row["regimes"]))
+    elif row["scope"] == "Intraday":
+        st.caption("Original model stored no regime. See reconstructed context below.")
     for direction in [1, -1]:
         top = next(
             ((name, v) for name, v in sig.ranked(row) if v * direction > 0), None
@@ -293,7 +294,7 @@ def execution(root, chart):
 
 def filters(rows, defaults):
     with st.popover("Signals", use_container_width=True):
-        scopes = st.multiselect("Forecasts", ["Intraday", "Daily"], ["Intraday"])
+        scopes = list(dict.fromkeys(r["scope"] for r in rows))
         kinds = st.multiselect(
             "Direction", list(sig.KINDS), list(sig.KINDS), format_func=sig.KINDS.get
         )
@@ -414,7 +415,7 @@ def inspect_pattern(f, raw, selected, rows, tf):
 
 
 def _view(root, technical):
-    from . import tv_ml
+    from . import forward_ui as fw
 
     prefs = preferences(root)
     clock = now()
@@ -487,7 +488,23 @@ def _view(root, technical):
         last = str(f.index[-1].tz_convert(ET).date())
         if tf == "1W":
             first = str((start - pd.Timedelta(days=6)).date())
-        rows = tv_ml.records(root, as_of=clock) if symbol == "SPY" else []
+        horizon, mode, all_rows, layers, cfg = fw.controls()
+        forward, rows = (
+            fw.context(root, clock, horizon) if symbol == "SPY" else ([], [])
+        )
+        features = (
+            fw.current_features(root, f.index[-1])
+            if symbol == "SPY"
+            else pd.DataFrame()
+        )
+        if symbol == "SPY" and horizon == "benchmark":
+            st.caption(
+                "Close vs regular open · Reconstructed training prior where available · This benchmark cannot issue trades."
+            )
+        if symbol == "SPY" and horizon in fw.HORIZONS and not rows:
+            st.info(
+                "Awaiting a genuine post-freeze issue for this horizon. Historical reconstructions are available in Historical Replay."
+            )
         choices = [
             r
             for r in rows
@@ -508,9 +525,7 @@ def _view(root, technical):
                 tf,
                 f,
                 values,
-                (" + ".join(scopes) or "Price only")
-                if symbol == "SPY"
-                else "Reference",
+                fw.LABELS[horizon] if symbol == "SPY" else "Reference",
                 clock,
                 prefs["timezone"],
             )
@@ -534,6 +549,11 @@ def _view(root, technical):
             sig.add_forecasts(
                 payload, selected_rows, low, high, "Probability" in panels, markers
             )
+            details = fw.annotate(
+                payload, selected_rows, all_rows, layers, cfg, low, high, rows, markers
+            )
+            if tf == "5m" and layers["Regime background"] and not features.empty:
+                fw.bands(payload, features)
             if trades and symbol == "SPY":
                 for r in choices:
                     if r.get("paper", "").startswith("Abstained"):
@@ -561,7 +581,45 @@ def _view(root, technical):
                         payload["events"].append(ev)
             left, right = st.columns([3.55, 1.2], gap="medium")
             with left:
-                selected = tv_chart.render(payload, key="terminal_chart")
+                payload["followLatest"] = mode == "Follow latest"
+                selected = tv_chart.render(
+                    payload, key="terminal_chart_" + horizon + "_" + mode
+                )
+                if mode == "Follow latest":
+                    if selected:
+                        st.caption(
+                            "Switch to Inspect historical forecast to pin a selection in the side panel."
+                        )
+                    selected = None
+                elif selected_rows:
+                    by_id = {r["forecast_id"]: r for r in selected_rows}
+                    default = (
+                        details[selected][0]["forecast_id"]
+                        if selected in details
+                        else selected
+                    )
+                    ids = list(reversed(by_id))
+                    selected = st.selectbox(
+                        "Inspect issue",
+                        ids,
+                        index=ids.index(default) if default in ids else 0,
+                        format_func=lambda k: (
+                            fw.local(sig.issue(by_id[k]))
+                            + " · "
+                            + str(by_id[k].get("model", ""))
+                            + " · "
+                            + sig.pct(by_id[k].get("probability_up"))
+                        ),
+                        key="selected_" + str(default) + horizon,
+                    )
+                    if default and default.startswith("pattern:") and raw is not None:
+                        inspect_pattern(f, raw, default, rows, tf)
+                    for key, (record, decision) in details.items():
+                        if record["forecast_id"] == selected:
+                            with st.expander(
+                                decision["signal"] + " · decision details"
+                            ):
+                                st.json(decision)
             pick = next(
                 (r for r in selected_rows if r["forecast_id"] == selected), None
             )
@@ -591,6 +649,24 @@ def _view(root, technical):
                 else:
                     st.caption("QQQ is a comparison series. Forecasts belong to SPY.")
                 monitor(root, clock)
+                if symbol == "SPY":
+                    prefix = (
+                        features.loc[: stamp(row["bar_end"])]
+                        if row and row.get("bar_end")
+                        else features
+                    )
+                    fw.intelligence(root, row, prefix, horizon, clock)
+    if symbol == "SPY":
+        fw.times(clock, row, rows[-1] if rows else None, view)
+        with st.expander(
+            "Multi-Horizon Prediction Matrix", expanded=horizon in fw.HORIZONS
+        ):
+            fw.matrix(forward, sig.issue(pick) if pick else clock)
+        fw.research_views(root)
+        if len(choices) and horizon == "benchmark":
+            st.caption(
+                "The latest forecast targets the regular close versus open. No forward trade uses this probability."
+            )
     st.caption(
         f"{len(view):,} bars · {len(selected_rows)} records · {first} to {last} ET · Regular hours · Source received {f.available.iloc[-1]:%Y-%m-%d %H:%M:%S UTC}. Markers snap forward to the next bar end. Dots show saved forecasts only."
     )
@@ -615,7 +691,7 @@ def _view(root, technical):
             st.caption(f"Paper equity · {trades} · USD · recorded marks only")
             st.line_chart(pd.Series(equity, name="Equity"), height=155)
     if pick:
-        tv_ml.explain(root, pick)
+        fw.explain(root, pick)
     if technical:
         study_table(values, view, tf, period)
         if raw is not None:
@@ -626,7 +702,7 @@ def _view(root, technical):
     else:
         execution(root, report)
         if row and not pick and st.toggle("Explain the latest forecast in view"):
-            tv_ml.explain(root, row)
+            fw.explain(root, row)
 
 
 def problem(exc):

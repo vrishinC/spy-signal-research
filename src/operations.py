@@ -265,6 +265,9 @@ def tick(source, paper=False, force=False):
         try:
             decision = session_signals.poll(session, paper, root=DATA)
             status["intraday"] = decision["forecast_id"]
+            from .forward_archive import observe
+
+            status["forward_research"] = observe(DATA, decision)
             if paper:
                 status["paper_result"] = decision.get(
                     "paper", "No paper decision for saved slot"

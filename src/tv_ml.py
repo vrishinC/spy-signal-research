@@ -168,6 +168,7 @@ def _label(root, folder, path, r, as_of):
                 or item["eligible"] != r["prospective_eligible"]
             ):
                 return None
+        r["outcome_available"] = obs["available"] if folder=="outcomes" else item["available"]
         value = item["final_up" if folder == "intraday_outcomes" else "actual"]
         return value if type(value) is int and value in (0, 1) else None
     except ERRORS:

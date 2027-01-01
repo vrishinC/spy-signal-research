@@ -86,9 +86,8 @@ def reconstructed(frame, day, cutoff, model_name=LOGISTIC):
                     outcome=None,
                 )
             )
-            if p >= 0.65 or p <= 0.35:
-                signals[strategy] = p >= 0.65
-        elif not model and i >= 3:
+            # The close/open benchmark never enters a trade. Both curves use the independent trend rule.
+        if i >= 3:
             signals[strategy] = bool(bar.close > frame.close.iloc[i - 3 : i].mean())
         if bar.volume <= 0 or bar.close <= 0.005:
             continue
@@ -178,7 +177,7 @@ def view(
         if forecasts and forecasts[0]["scope"] == "Reconstructed":
             for execution in executions:
                 execution["detail"] = execution["detail"].replace(
-                    " · Combined", " · Reconstructed logistic"
+                    " · Combined", " · Three-bar comparator"
                 )
         payload["events"] += executions
         for r in forecasts:
@@ -256,8 +255,15 @@ def render_replay(root):
     )
     days = sorted({str(d) for d in raw.index.date})
     mode = st.radio(
-        "Playback source", [RECORDED, REBUILT], horizontal=True, key="tvr_source"
+        "Playback source",
+        [RECORDED, REBUILT, "Forward study"],
+        horizontal=True,
+        key="tvr_source",
     )
+    if mode == "Forward study":
+        from .forward_replay import render_forward
+
+        return render_forward(root, raw)
     actual = mode == RECORDED
     options = (
         recorded_days
@@ -317,7 +323,7 @@ def render_replay(root):
         )
     else:
         st.caption(
-            "RECONSTRUCTED  ·  Retrospective simulation on archived Robinhood bars. Assume immediate bar availability and a 1¢ spread. No live records are added."
+            "RECONSTRUCTED  ·  Retrospective simulation on archived Robinhood bars. Technical comparator trades only. Assume immediate bar availability and a 1¢ spread. No live records are added."
         )
     with st.expander("Studies and playback assumptions"):
         from .tv_analysis import OVERLAYS, PANELS
@@ -342,7 +348,7 @@ def render_replay(root):
         )
         if not actual:
             st.caption(
-                "Fixed technical rule before the model cutoff. The frozen logistic targets long at ≥65%, cash at ≤35%, otherwise holds. The technical rule targets long above the previous three closes’ mean. Fills wait for the next eligible observation. 1 bp slippage and $0.005 per share per fill."
+                "Fixed technical rule before the model cutoff. The frozen logistic is a benchmark only. Simulated trades use the separate technical comparator. The technical rule targets long above the previous three closes’ mean. Fills wait for the next eligible observation. 1 bp slippage and $0.005 per share per fill."
             )
     times = times[begin : labels.index(end) + 1]
     steps = (
