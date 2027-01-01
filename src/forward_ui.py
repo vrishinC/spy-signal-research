@@ -69,6 +69,11 @@ def context(root, clock, horizon):
     from .tv_ml import records as original
 
     forward = records(root, clock)
+    if any(
+        not 0 <= r["probability_up"] <= 1 or not 0 <= r["baseline_probability"] <= 1
+        for r in forward
+    ):
+        raise ValueError("Invalid archived forward probability")
     if horizon in HORIZONS:
         return forward, [r for r in forward if r["horizon"] == horizon]
     rows = [
@@ -77,11 +82,13 @@ def context(root, clock, horizon):
         if r["scope"] == ("Intraday" if horizon == "benchmark" else "Daily")
     ]
     if horizon == "benchmark":
-        from .forward_calibration import baseline
+        from .forward_calibration import baseline, _artifact
+
+        audit = _artifact(root)
 
         for r in rows:
             if r.get("baseline_probability") is None:
-                r["baseline_probability"] = baseline(root, r)
+                r["baseline_probability"] = baseline(root, r, audit=audit)
     return forward, rows
 
 
@@ -108,13 +115,24 @@ def matrix(rows, as_of):
             dict(
                 Horizon=name,
                 Up=pct(p),
-                Down=pct(1 - p),
+                Down_or_flat=pct(1 - p),
+                Target_ET=local(row["target_end_utc"]),
+                Trained_through=local(row["training_cutoff_utc"]),
                 Expected=pct(row.get("expected_return")),
                 Baseline=pct(b),
                 Difference=f"{100 * (p - b):+.2f} pp",
                 Issued_ET=local(row["issued_at_utc"]),
                 Regime=row["regime"],
-                Status="Matured" if stamp(row["target_end_utc"]) <= as_of else "Shadow",
+                Status=(
+                    "Settled"
+                    if row.get("outcome_available")
+                    and stamp(row["outcome_available"]) <= as_of
+                    else "Awaiting outcome"
+                    if stamp(row["target_end_utc"]) <= as_of
+                    else "Older issue"
+                    if age >= pd.Timedelta("5min") and h != "next"
+                    else "Shadow"
+                ),
                 Validation="Experimental",
                 Age=f"{age.total_seconds() / 60:.1f} min",
                 Version=row["model_version"][:10],
@@ -122,7 +140,7 @@ def matrix(rows, as_of):
         )
     st.dataframe(data, hide_index=True, width="stretch")
     st.caption(
-        "Latest stored issue per horizon at the selected time. Expected returns are gross estimates. These candidates have no promotion approval."
+        "Latest stored issue per horizon at the selected time. Expected returns are gross estimates. These candidates have no promotion approval. Five-session forecast unavailable. No validated uncertainty bands."
     )
 
 
@@ -366,11 +384,29 @@ def research_views(root):
             "Simulated trades here use the simple model comparator. Strategy performance applies the separate technical gates."
         )
         df = pd.read_csv(folder / "oos.csv")
-        df["correct"] = (df.probability_up >= 0.5) == df.outcome
-        window = st.slider("Rolling independent sessions", 2, 10, 5)
+        from .forward_performance import classification
+        from .forward_models import point_loss
+
+        st.dataframe(
+            [classification(group) for _, group in df.groupby("horizon")],
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "Sessions carry equal weight. Up threshold 50%. Calibration error uses ten fixed bins. Average precision summarizes the precision–recall curve."
+        )
+        metric = st.radio(
+            "Rolling score", ["Accuracy", "Brier", "Log loss"], horizontal=True
+        )
+        df["score"] = {
+            "Accuracy": (df.probability_up >= 0.5) == df.outcome,
+            "Brier": (df.probability_up - df.outcome) ** 2,
+            "Log loss": point_loss(df.outcome, df.probability_up),
+        }[metric]
+        window = st.slider("Rolling origin sessions", 2, 10, 5)
         rolling = (
             df.pivot_table(
-                index="session", columns="horizon", values="correct", aggfunc="mean"
+                index="session", columns="horizon", values="score", aggfunc="mean"
             )
             .rolling(window)
             .mean()

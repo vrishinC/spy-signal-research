@@ -1,6 +1,6 @@
 # OptionsSignal · SPY research
 
-Can options activity, price patterns and other markets improve a daily SPY direction forecast beyond an expanding historical probability? This Python research system tests that question on matched sessions. It also keeps a separate prospective forecast journal, a 15-page Streamlit interface, six local simulated portfolios and the original TradingView study.
+Can options activity, price patterns and other markets improve a daily SPY direction forecast beyond an expanding historical probability? This Python research system tests that question on matched sessions. It also keeps a separate prospective forecast journal, a 14-page chart workspace plus a legacy research interface, six local simulated portfolios and the original TradingView study.
 
 **The historical evidence does not establish a predictive or trading advantage.** In 630 matched sessions per target, the expanding prior scored 0.69182 log loss for next open to close. A calibrated combined model scored 0.69277. For close to close the candidate scored 0.68852 versus 0.68978, with a paired 95% interval spanning zero. No daily comparison passed Holm correction. The published 53.74% daily probability is a fixed historical frequency.
 
@@ -34,6 +34,12 @@ Start with [installation](docs/INSTALLATION.md), [architecture](docs/ARCHITECTUR
 
 For the managed Mac, [open the dashboard](http://localhost:8501) and run `make status` from the linked checkout. See [deployment verification](reports/SERVICE_CUTOVER.md) for observed coverage and limits.
 
+## Managed Mac installation
+
+Open [OptionsSignal](http://localhost:8501/) and start with **System Health**. Run `make status` in the managed checkout. The separate LaunchAgents run a collector, a combined shadow and paper worker, and the localhost dashboard. Use the [operating guide](docs/OPERATIONS_AUDIT.md) before starting services or training a candidate. Running a second standalone watcher would create an independent archive.
+
+The 53.74% fixed benchmark, daily shadow model, intraday close-versus-open benchmark and six forward candidates have distinct identities and targets. No model has execution approval. The [verification report](reports/OVERNIGHT_AUDIT.md) lists model identities, limitations, architecture, test evidence and the prospective checklist.
+
 ## Start with synthetic data
 
 Use Python 3.13 on macOS or Linux. The demo and tests run without provider credentials.
@@ -49,7 +55,7 @@ streamlit run dashboard.py --server.address localhost -- --run runs/quant_demo_v
 
 Choose **Experiments** to inspect the synthetic run. The other pages show market observations, options, research forecasts, prediction history, simulated performance and data quality. They start empty until the collector runs.
 
-## Collect market data
+## Collect market data on an unmanaged checkout
 
 With Codex CLI installed, authenticate each provider using your own authorized account. Review provider permissions and fees before collecting data. The application limits tool calls to market data. Access depends on each provider and account.
 

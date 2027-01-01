@@ -128,13 +128,17 @@ def make_forecast(prices, bundle, model_sha, now, log_path, *, chain=None):
 
 
 class FrozenModel:
-    def __init__(self,run_path,project_root=None):
+    def __init__(self,run_path,project_root=None,*,require_prior=False):
         self.project = Path(project_root or Path(__file__).resolve().parents[1]).resolve()
         self.run = Path(run_path).resolve()
         if not self.run.is_relative_to(self.project/'runs'):
             raise LiveDataError('Live mode supports trusted local runs inside this project runs directory.')
         model_path=self.run/'future_model.joblib'
-        if self.run == self.project/'runs/spy_optimization_001' and not model_path.exists():
+        prior_slot = self.run == self.project/'runs/spy_optimization_001'
+        use_prior = prior_slot and not model_path.exists()
+        if require_prior and not use_prior:
+            raise LiveDataError('Unexpected benchmark selection. Review the frozen artifacts.')
+        if use_prior:
             # Portable data-only prior. No training rows or serialized Python objects.
             model_path = self.project/'models/spy_daily_prior.json'
             if not model_path.is_file():
@@ -152,6 +156,7 @@ class FrozenModel:
             specification=json.loads((self.run/'frozen_future_specification.json').read_text())
             if specification!=self.bundle['specification']:
                 raise LiveDataError('Saved model and specification disagree; live prediction is paused.')
+        self.artifact_path = model_path
         self.model_sha=hashlib.sha256(model_path.read_bytes()).hexdigest()
 
 

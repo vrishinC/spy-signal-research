@@ -20,6 +20,7 @@ from .research_forecast import ROOT, prices
 from .session_signals import confirmed
 from .shadow import load_version
 from .validation import interval
+from .tv_signals import pct as _pct
 
 ET = "America/New_York"
 DAILY = "Target session open-to-close direction"
@@ -277,6 +278,12 @@ def _record(root, folder, path, as_of):
                 *r["eligibility_notes"],
                 "Source snapshot unavailable",
             ]
+        if prior and r.get("model_is_constant_prior"):
+            try:
+                reconstruct(root, r)
+            except ERRORS:
+                r["eligible"] = False
+                r["eligibility_notes"] = [*r["eligibility_notes"], "Archived benchmark artifact unverified"]
         if not prior:
             if path.parent.name != r["experiment_id"] or path.stem != r["target_date"]:
                 raise ValueError("Shadow record path mismatch")
@@ -357,7 +364,10 @@ def reconstruct(root, record):
         prob = _read(ROOT / "models/spy_daily_prior.json")["probability_model"][
             "constant"
         ]
-        if prob != r["probability_up"]:
+        if (
+            prob != r["probability_up"]
+            or digest(ROOT / "models/spy_daily_prior.json") != r["model_sha256"]
+        ):
             raise ValueError("Archived prior differs from published version")
         return dict(
             probability=prob,
@@ -436,10 +446,6 @@ def reconstruct(root, record):
     )
 
 
-def _pct(value):
-    return "—" if value is None else f"{value:.2%}"
-
-
 def _eastern(t):
     return stamp(t).tz_convert(ET).strftime("%b %d, %Y · %H:%M:%S %Z")
 
@@ -475,7 +481,7 @@ def explain(root, record):
     event = r.get("input_session_close_utc") or r["bar_end"]
     age = (stamp(r["issued_at_utc"]) - stamp(event)).total_seconds() / 60
     st.caption(
-        f"{r['provider']} · {r['data_quality']} · Input ended {_eastern(event)} · {age:.1f} minutes before issue"
+        f"{r['provider']} · {r.get('data_quality') or 'Quality not recorded'} · Input ended {_eastern(event)} · {age:.1f} minutes before issue"
     )
     with st.expander("Timing and outcome"):
         st.json(

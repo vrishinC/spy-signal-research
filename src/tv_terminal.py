@@ -10,7 +10,7 @@ from . import tv_analysis as ta, tv_chart, tv_signals as sig
 from .live import atomic_json
 from .paper import STRATEGIES
 from .providers.base_provider import now, stamp
-from .tv_data import ET, WIDTHS, chart_frame, calendar, epoch
+from .tv_data import ET, WIDTHS, bars, chart_frame, calendar, epoch
 from .tv_telemetry import cycle, stage, stage_table
 
 ROUTES = {
@@ -198,6 +198,22 @@ def strip(symbol, tf, f, values, scope, clock, tz):
     )
 
 
+def close_note(root, end, price):
+    """Compare only identical bar ends. Never replace the archived intraday mark."""
+    try:
+        daily = bars(root, 0)
+    except (OSError, KeyError, ValueError, TypeError):
+        st.caption("Daily comparison unavailable. Check System Health.")
+        return
+    if end in daily.index:
+        close = daily.at[end, "close"]
+        if round(float(price), 2) != round(float(close), 2):
+            st.caption(
+                f"Closing prices differ · Robinhood intraday ${price:,.2f} · NexusTrade daily ${close:,.2f}. "
+                "Forward outcomes use the intraday series. Daily benchmarks use session bars."
+            )
+
+
 def summary(row, prior, tz):
     if not row:
         st.caption(
@@ -213,13 +229,29 @@ def summary(row, prior, tz):
     ref = prior.get("probability_up") if prior else None
     change = "—" if ref is None else f"{100 * (p - ref):+.2f} pp"
     diff = "—" if b is None else f"{100 * (p - b):+.2f} pp"
-    title = row["scope"]
+    title = (
+        "Daily · fixed benchmark"
+        if row.get("model_is_constant_prior")
+        else row["scope"]
+    )
+    if row.get("model_is_constant_prior"):
+        if "Archived benchmark artifact unverified" in row.get("eligibility_notes", []):
+            st.warning("Saved value only · archived benchmark artifact unverified")
+        st.caption(
+            "Historical frequency only · no trained daily estimator or live features"
+        )
+    elif title == "Daily":
+        st.caption("Daily shadow candidate · unapproved")
+    elif title == "Forward":
+        st.caption("Experimental shadow · unapproved")
+    if stamp(row.get("target_end_utc") or row["target_close_utc"]) <= now():
+        st.caption("Historical · target window ended")
     st.markdown(
-        f"""<div class="kicker">{title} · probability up</div><div class="prob">{p:.2%}</div>
-    <div class="split"><span class="mint">Up {p:.2%}</span><span class="rose">Down / flat {1 - p:.2%}</span></div>
+        f"""<div class="kicker">{title} · probability up</div><div class="prob">{escape(sig.pct(p))}</div>
+    <div class="split"><span class="mint">Up {escape(sig.pct(p))}</span><span class="rose">Down / flat {escape(sig.pct(1 - p))}</span></div>
     <div class="track"><div style="width:{p * 100:.3f}%"></div></div>
-    <div class="split">Previous <b>{sig.pct(ref)}</b></div><div class="split">Change <b>{change}</b></div>
-    <div class="split">Baseline <b>{sig.pct(b)}</b></div><div class="split">vs baseline <b>{diff}</b></div>""",
+    <div class="split">Previous <b>{escape(sig.pct(ref))}</b></div><div class="split">Change <b>{change}</b></div>
+    <div class="split">Baseline <b>{escape(sig.pct(b))}</b></div><div class="split">vs baseline <b>{diff}</b></div>""",
         unsafe_allow_html=True,
     )
     st.caption(
@@ -254,6 +286,8 @@ def monitor(root, clock):
     st.caption(
         f"Worker · {t.tz_convert(ET):%H:%M:%S %Z} · {'stale' if not current else 'errors' if status.get('errors') else 'checked in'}"
     )
+    if status.get("forward_research"):
+        st.caption("Forward · " + status["forward_research"])
     count = status.get("session_coverage")
     if count:
         st.write(
@@ -529,6 +563,8 @@ def _view(root, technical):
                 clock,
                 prefs["timezone"],
             )
+            if symbol == "SPY" and tf in WIDTHS and market(clock)[0] == "Closed":
+                close_note(root, f.index[-1], f.close.iloc[-1])
         with stage(15, "Streamlit · local component", len(view)):
             payload = ta.build_payload(
                 f,

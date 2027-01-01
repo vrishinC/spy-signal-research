@@ -25,9 +25,12 @@ from .research_forecast import DATA, ROOT, prices, publish
 FEATURES = PRICE + ["technical_rsi_14", "pattern_range_breakout", "pattern_bull_flag"]
 CONFIG = dict(exchange_calendar="NYSE", target="open_to_close", pattern_lookback=40)
 REGISTRY = ROOT / "runs" / "shadow"
-PRIOR = json.loads((ROOT / "models/spy_daily_prior.json").read_text())[
-    "probability_model"
-]["constant"]
+
+
+def prior_probability():
+    from .research_forecast import daily_benchmark
+
+    return daily_benchmark().bundle["probability_model"]["constant"]
 
 
 def freeze(source, registry=REGISTRY):
@@ -85,7 +88,7 @@ def freeze(source, registry=REGISTRY):
     return directory.name
 
 
-def load_version(run_id, registry=REGISTRY):
+def verified_artifact(run_id, registry=REGISTRY):
     if len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
         raise ValueError("Invalid experiment ID")
     directory = registry / run_id
@@ -108,6 +111,11 @@ def load_version(run_id, registry=REGISTRY):
             raise ValueError(
                 "Feature code changed. Review before freezing a new version."
             )
+    return artifact, meta
+
+
+def load_version(run_id, registry=REGISTRY):
+    artifact, meta = verified_artifact(run_id, registry)
     return joblib.load(artifact), meta
 
 
@@ -176,7 +184,7 @@ def daily(report, root=DATA, registry=REGISTRY):
         forecast_id=version + "-" + forecast["target_date"],
         experiment_id=version,
         feature_version=meta["source_checksums"]["src/feature_engineering.py"],
-        baseline_probability=PRIOR,
+        baseline_probability=prior_probability(),
         cutoff=cutoff.isoformat(),
         provider="nexustrade",
         snapshot=report["snapshot"],

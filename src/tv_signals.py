@@ -13,7 +13,13 @@ KINDS = {
 
 
 def pct(value):
-    return "—" if value is None else f"{value:.2%}"
+    if value is None:
+        return "—"
+    if 0 < value < 0.0001:
+        return "<0.01%"
+    if 0.9999 < value < 1:
+        return ">99.99%"
+    return f"{value:.2%}"
 
 
 def kind(row, low, high):

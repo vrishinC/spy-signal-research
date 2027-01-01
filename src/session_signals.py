@@ -156,7 +156,7 @@ def poll(session, paper=False, root=DATA):
     cutoff = stamp(forecast["cutoff"])
     if paper:
         from .paper import PaperBook
-        from .shadow import PRIOR
+        from .shadow import prior_probability
 
         # A fixed one-cent proxy spread. Do not mix proxy ticks with quoted books.
         mid = forecast["price"]
@@ -169,7 +169,13 @@ def poll(session, paper=False, root=DATA):
             forecast["paper"] = "Abstained. Delayed or empty bar."
         else:
             account = PaperBook(root / "paper.sqlite")
-            signals = {"prior": PRIOR > 0.5}
+            signals = {}
+            try:
+                signals["prior"] = prior_probability() > 0.5
+            except (LiveDataError, OSError, KeyError, ValueError, TypeError):
+                forecast["paper_warning"] = (
+                    "Daily benchmark unavailable. Prior signal omitted."
+                )
             if len(rows) >= 4:
                 signals["technical"] = bool(
                     mid > np.mean([x["values"]["close"] for x in rows[-4:-1]])

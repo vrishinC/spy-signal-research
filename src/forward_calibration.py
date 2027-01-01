@@ -29,10 +29,10 @@ def _artifact(root):
     return {}
 
 
-def baseline(root, r):
+def baseline(root, r, *, audit=None):
     if r.get("scope") != "Intraday":
         return None
-    a = _artifact(root)
+    a = _artifact(root) if audit is None else audit
     if (
         a
         and r.get("model_version") == a["digest"]

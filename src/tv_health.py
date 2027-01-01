@@ -1,5 +1,6 @@
 """Local monitoring from recorded evidence. No provider probes or service controls."""
 
+from collections import Counter
 from contextlib import closing
 import json
 from pathlib import Path
@@ -349,6 +350,182 @@ def components(root, as_of):
     return rows
 
 
+def forward_counts(rows, session, sealed, as_of):
+    """Only expired windows are missed. Never count a pre-seal slot."""
+    from .forward_archive import expected
+    from .forward_signals import HORIZONS
+
+    step = pd.Timedelta("5min")
+    slots = pd.date_range(
+        session.market_open, session.market_close, freq=step, inclusive="neither"
+    )
+    slots = slots[(slots > sealed) & (slots <= as_of)]
+    seen = set()
+    for r in rows:
+        bar = stamp(r["bar_end"])
+        if bar not in slots or stamp(r["issued_at_utc"]) > as_of:
+            continue
+        key = (bar, r["horizon"])
+        if key in seen or expected(*key) != stamp(r["target_end_utc"]):
+            raise ValueError("Duplicate or misaligned forward issue")
+        seen.add(key)
+    data = []
+    for h, label in HORIZONS.items():
+        due = [t for t in slots if expected(t, h) is not None]
+        absent = [t for t in due if (t, h) not in seen]
+        missed = [t for t in absent if t + step <= as_of]
+        data.append(
+            dict(
+                Horizon=label,
+                Due=len(due),
+                Saved=len(due) - len(absent),
+                Pending=len(absent) - len(missed),
+                Missed=len(missed),
+                Gaps_ET=", ".join(t.tz_convert(ET).strftime("%H:%M") for t in missed),
+            )
+        )
+    return data
+
+
+def model_health(root, t):
+    from .forward_archive import artifacts, fingerprint, records
+    from .forward_models import HORIZONS, digest, VERSION, STATUS
+    from .tv_data import calendar
+    from .shadow import verified_artifact
+    from .research_forecast import ROOT, daily_benchmark
+    from .nexus_live import LiveDataError
+
+    st.subheader("Model inventory")
+    st.caption(
+        "Research only · no approved trading model. Artifact checks do not establish predictive skill."
+    )
+    data = []
+    errors = (OSError, ValueError, KeyError, TypeError, AttributeError, LiveDataError)
+    try:
+        model = daily_benchmark()
+        spec = model.bundle["specification"]
+        data.append(
+            dict(
+                Role="Daily benchmark",
+                Model="Historical frequency",
+                Through=spec["training_label_end"][:10],
+                Inputs="None",
+                SHA256=model.model_sha,
+            )
+        )
+        st.caption(
+            f"Daily benchmark · {model.bundle['probability_model']['constant']:.2%} fixed · models/spy_daily_prior.json · trained daily estimator unavailable"
+        )
+    except errors:
+        st.warning(
+            "Daily benchmark unavailable or unexpected model selection. Inspect the frozen files."
+        )
+    try:
+        path = ROOT / "models/spy_intraday_model.json"
+        meta = json.loads(path.read_text())
+        data.append(
+            dict(
+                Role="Intraday benchmark",
+                Model="Close vs open v" + str(meta["version"]),
+                Through=meta["trained_through"],
+                Inputs="First close, price, time remaining",
+                SHA256=fingerprint(path),
+            )
+        )
+    except errors:
+        st.warning("Intraday benchmark unavailable.")
+    try:
+        folder = artifacts(root).parent / "shadow"
+        choice = json.loads((folder / "selected.json").read_text())
+        version = choice["experiment_id"]
+        if choice["state"] != "SHADOW":
+            raise ValueError("Unexpected selection")
+        _, meta = verified_artifact(version, folder)
+        data.append(
+            dict(
+                Role="Daily shadow",
+                Model=meta["model_version"],
+                Through=meta["training"][-1],
+                Inputs=", ".join(meta["features"]),
+                SHA256=meta["artifact_sha256"],
+            )
+        )
+    except errors:
+        st.warning("Daily shadow selection unavailable or inconsistent.")
+    seal = None
+    try:
+        folder = artifacts(root)
+        info = json.loads((folder / "seal.json").read_text())
+        path = folder / "models.json"
+        if (
+            fingerprint(path) != info["sha256"]
+            or not info["sources"]
+            or any(
+                fingerprint(Path(__file__).with_name(name)) != value
+                for name, value in info["sources"].items()
+            )
+        ):
+            raise ValueError("Seal mismatch")
+        models = json.loads(path.read_text())["models"]
+        if set(models) != set(HORIZONS) or any(
+            m["horizon"] != h
+            or m["spec"] != VERSION
+            or m["status"] != STATUS
+            or digest({k: v for k, v in m.items() if k != "model_version"})
+            != m["model_version"]
+            for h, m in models.items()
+        ):
+            raise ValueError("Incomplete bundle")
+        seal = stamp(info["sealed_at"])
+        data.extend(
+            dict(
+                Role="Experimental · " + h,
+                Model=VERSION,
+                Through=m["training_cutoff_utc"][:10],
+                Inputs=", ".join(m["columns"]),
+                SHA256=m["model_version"],
+            )
+            for h, m in models.items()
+        )
+        st.caption("Forward bundle · " + info["sha256"] + " · sealed " + _format(seal))
+    except errors:
+        st.warning(
+            "Forward bundle missing or inconsistent. Check the seal, code and all six models."
+        )
+    if data:
+        st.dataframe(data, hide_index=True, width="stretch")
+    st.subheader("Forward collection")
+    if seal is not None:
+        date = t.tz_convert(ET).normalize().tz_localize(None)
+        schedule = calendar(
+            str((date - pd.Timedelta(days=14)).date()), str(date.date())
+        )
+        recent = schedule[schedule.market_open + pd.Timedelta("5min") <= t].iloc[-1]
+        if recent.market_close - pd.Timedelta("5min") <= seal:
+            st.info(
+                "No eligible session since sealing. Waiting for the first completed five-minute bar."
+            )
+        else:
+            counts = forward_counts(records(root, t), recent, seal, t)
+            st.caption(
+                f"{recent.name.date()} · only expired windows count as missed. Next session runs once, five minutes before close."
+            )
+            if any(r["Missed"] for r in counts):
+                st.warning(
+                    "Missing forward issues. Compare the ET gaps with the worker timeline below."
+                )
+            st.dataframe(counts, hide_index=True, width="stretch")
+    pending = [
+        p
+        for p in (root / "intraday").glob("*/*.json")
+        if not (root / "intraday_outcomes" / p.parent.name / p.name).exists()
+    ]
+    if pending:
+        st.caption(
+            f"{len(pending)} intraday issues awaiting settlement · requires Robinhood regular-session daily equity data."
+        )
+
+
 def render_health(root):
     root = Path(root)
     t = now()
@@ -356,6 +533,18 @@ def render_health(root):
     st.caption(
         f"Evidence at {_format(t)} · Health is inferred from local records. No provider requests are made."
     )
+    model_health(root, t)
+    quality = read(root / "latest.json").get("quality", {}).get("issues")
+    if quality is None:
+        st.warning("No collector quality report available.")
+    elif quality:
+        st.warning(
+            f"{len(quality)} data checks flagged across all providers and instruments. Some observations are unavailable or incomparable."
+        )
+        st.dataframe(
+            pd.Series(Counter(x["issue"] for x in quality), name="Flags"),
+            width="stretch",
+        )
     tv_reliability.render(root)
     st.subheader("Component health")
     st.caption(

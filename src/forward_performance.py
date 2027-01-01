@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from .forward_archive import artifacts
-from .forward_models import boundaries
+from .forward_models import boundaries, weights
 from .tv_data import calendar
 from .forward_signals import (
     Config,
@@ -60,6 +60,53 @@ def validate(data):
     return data.sort_values("bar_end")
 
 
+def classification(d):
+    """Equal session weights, 50% threshold, ten fixed probability bins."""
+    from sklearn.metrics import average_precision_score
+
+    y = d.outcome.to_numpy()
+    p = d.probability_up.to_numpy()
+    if not d.outcome.isin([0, 1]).all() or not d.probability_up.between(0, 1).all():
+        raise ValueError("Invalid development outcome or probability")
+    w = weights(d)
+    w = w / w.sum()
+    predicted = p >= 0.5
+    tp = w[predicted & (y == 1)].sum()
+    positives = w[y == 1].sum()
+    flagged = w[predicted].sum()
+    bins = np.minimum((10 * p).astype(int), 9)
+    return dict(
+        Horizon=d.horizon.iloc[0],
+        Always_up_accuracy=positives,
+        Precision=tp / flagged if flagged else None,
+        Recall=tp / positives if positives else None,
+        F1=2 * tp / (flagged + positives) if flagged + positives else None,
+        Average_precision=average_precision_score(y, p, sample_weight=w)
+        if d.outcome.nunique() == 2
+        else None,
+        Calibration_error=np.abs(np.bincount(bins, weights=w * (p - y))).sum(),
+    )
+
+
+def control_return(rows, rule):
+    control = 0.0
+    next_free = None
+    for r in rows:
+        if next_free is not None and r["bar_end"] < next_free:
+            continue
+        if r["entry_utc"] >= r["target_end_utc"]:
+            continue
+        cap = min(INITIAL * rule.allocation, INITIAL + control)
+        qty = min(int(cap / (r[k] * (1 + rule.cost))) for k in ("price", "entry_price"))
+        if qty <= 0:
+            continue
+        control += qty * (
+            r["exit_price"] * (1 - rule.cost) - r["entry_price"] * (1 + rule.cost)
+        )
+        next_free = r["target_end_utc"]
+    return 100 * control / INITIAL
+
+
 def assess(df, rule=Rule()):
     """Single-horizon panel. Each screen is flat. Execution enforces non-overlap."""
     if df.horizon.nunique() != 1:
@@ -83,22 +130,15 @@ def assess(df, rule=Rule()):
         daily.loc[x["session"]] += x["pnl"]
     mean = daily.mean()
     std = daily.std()
-    # Non-overlapping unconditional exposure on the identical origin panel.
-    control = 0.0
-    next_free = None
-    for r in rows:
-        if next_free is not None and r["bar_end"] < next_free:
-            continue
-        if r["entry_utc"] >= r["target_end_utc"]:
-            continue
-        cap = min(INITIAL * rule.allocation, INITIAL + control)
-        qty = min(int(cap / (r[k] * (1 + rule.cost))) for k in ("price", "entry_price"))
-        if qty <= 0:
-            continue
-        control += qty * (
-            r["exit_price"] * (1 - rule.cost) - r["entry_price"] * (1 + rule.cost)
+    controls = {"Always long %": rows}
+    if "ret_1" in df and np.isfinite(df.ret_1).all():
+        controls.update(
+            {
+                "Momentum %": [r for r in rows if r["ret_1"] > 0],
+                "Reversal %": [r for r in rows if r["ret_1"] < 0],
+            }
         )
-        next_free = r["target_end_utc"]
+    executable = (df.entry_utc < df.target_end_utc).any()
     by_regime = []
     for regime, part in df.groupby("trend_regime", dropna=False):
         entries = set(part.entry_utc)
@@ -132,9 +172,10 @@ def assess(df, rule=Rule()):
         "Profit factor": wins.sum() / -losses.sum() if len(losses) else None,
         "Closed drawdown %": 100 * (gross / peaks - 1).min(),
         "Net %": 100 * pnl.sum() / INITIAL,
-        "Always long %": 100 * control / INITIAL
-        if (df.entry_utc < df.target_end_utc).any()
-        else None,
+        **{
+            key: control_return(panel, rule) if executable else None
+            for key, panel in controls.items()
+        },
         "Costs $": sum(t["cost"] for t in trades),
         "Peak allocation %": 100
         * max((t["qty"] * t["price"] for t in trades), default=0)
@@ -207,7 +248,7 @@ def render(root):
             "Signals count independent flat BUY_SPY screens. Eligible requires a later, pre-maturity entry. Rejections include abstentions, no trade and overlaps. Each executed trade has two simulated fills. Five-minute positions have no executable window."
         )
         st.caption(
-            "One-way modeled cost 3 bp. Enter on the following bar close or next session open, exit at maturity. Always long repeats the same non-overlap rules at every available opportunity. Cash earns 0%. Drawdown uses closed equity only. Omit-one ranges show mean daily P&L after dropping each origin session, not confidence intervals. Daily mean / SD requires 20 sessions."
+            "One-way modeled cost 3 bp. Enter on the following bar close or next session open, exit at maturity. Always long repeats the same non-overlap rules at every available opportunity. Momentum and reversal enter long after positive and negative one-bar returns respectively, including overnight gaps. Cash earns 0%. Drawdown uses closed equity only. Omit-one ranges show mean daily P&L after dropping each origin session, not confidence intervals. Daily mean / SD requires 20 sessions."
         )
         with st.expander("Trade details, regimes and rule sensitivity"):
             st.dataframe(regimes, hide_index=True, width="stretch")

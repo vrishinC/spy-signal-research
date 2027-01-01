@@ -224,6 +224,13 @@ def session_coverage(t, schedule, root):
     )
 
 
+def intraday(session, paper):
+    from .forward_archive import observe
+
+    decision = session_signals.poll(session, paper, root=DATA)
+    return decision, observe(DATA, decision)
+
+
 def tick(source, paper=False, force=False):
     t = now()
     from .tv_telemetry import stage
@@ -236,7 +243,7 @@ def tick(source, paper=False, force=False):
     except (FileNotFoundError, Unavailable, ValueError, KeyError):
         # The intraday endpoint is independent of the after-close collector.
         if "intraday" in tasks:
-            session_signals.poll(clock["schedule"].loc[str(t.date())], paper, root=DATA)
+            intraday(clock["schedule"].loc[str(t.date())], paper)
         raise
     day = clock["expected_completed"]
     target, opened, _ = next_session(day, t)
@@ -263,11 +270,22 @@ def tick(source, paper=False, force=False):
     if "intraday" in tasks:
         session = clock["schedule"].loc[str(t.date())]
         try:
-            decision = session_signals.poll(session, paper, root=DATA)
+            decision, result = intraday(session, paper)
             status["intraday"] = decision["forecast_id"]
-            from .forward_archive import observe
-
-            status["forward_research"] = observe(DATA, decision)
+            status["forward_research"] = result
+            if (
+                result == "No research bundle"
+                and os.getenv("OPTIONSSIGNAL_MANAGED") == "1"
+            ):
+                status["errors"].append("Missing forward research bundle")
+            elif result not in {
+                "Already recorded",
+                "No research bundle",
+            } and not result.endswith(" shadow records"):
+                status["errors"].append("Forward research · " + result)
+                signals["missing_forecast"] = True
+            if decision.get("paper_warning"):
+                status["errors"].append(decision["paper_warning"])
             if paper:
                 status["paper_result"] = decision.get(
                     "paper", "No paper decision for saved slot"
@@ -295,7 +313,7 @@ def tick(source, paper=False, force=False):
             status["issued"] = shadow.daily(
                 report, root=DATA, registry=shadow.REGISTRY
             )["forecast_id"]
-        except (Unavailable, ValueError, KeyError, RuntimeError) as exc:
+        except (Unavailable, ValueError, KeyError, RuntimeError, OSError) as exc:
             status["errors"].append("daily " + type(exc).__name__)
             publish(
                 DATA
@@ -336,7 +354,8 @@ def tick(source, paper=False, force=False):
         status["errors"].remove("daily ValueError")
         status["errors"].append("Missing completed NexusTrade SPY session " + day)
     status["daily_bar_present"] = complete
-    signals["missing_data"] = not complete
+    if not complete:
+        signals["missing_data"] = True
     evaluated = CONTROL / (version + "-" + report["snapshot"] + ".json")
     if force or (t >= close + pd.Timedelta("15min") and not evaluated.exists()):
         summary = summarize(report)
@@ -391,6 +410,15 @@ def running():
         return False
 
 
+def next_attempt(start, finished, retry):
+    """Retry transient failures within the slot. Never sleep through a rollover."""
+    slot = start.floor("5min")
+    deadline = slot + pd.Timedelta("5min 10s")
+    if retry and finished.floor("5min") == slot:
+        return min(deadline, finished + pd.Timedelta("45s"))
+    return deadline
+
+
 def watch(source, paper, once=False):
     CONTROL.mkdir(parents=True, exist_ok=True)
     log = logging.getLogger("operations")
@@ -412,6 +440,8 @@ def watch(source, paper, once=False):
         request = CONTROL / "stop"
         request.unlink(missing_ok=True)
         while not STOP.is_set() and not request.exists():
+            started = now()
+            retry = False
             try:
                 if mac:
                     mac.prepare()
@@ -419,6 +449,12 @@ def watch(source, paper, once=False):
 
                 with cycle(DATA) as record:
                     status = tick(source, paper, once)
+                    retry = "intraday" in status["tasks"] and (
+                        not status.get("intraday")
+                        or (status.get("forward_research") or "").startswith(
+                            ("Missing", "Unavailable", "Insufficient")
+                        )
+                    )
                     record.update(
                         tasks=status.get("tasks", []),
                         errors=status.get("errors", []),
@@ -431,12 +467,13 @@ def watch(source, paper, once=False):
             except Exception as exc:
                 if once:
                     raise
+                retry = isinstance(exc, Unavailable)
                 error = dict(at=now().isoformat(), errors=[type(exc).__name__])
                 log.error(json.dumps(error))
                 atomic_json(CONTROL / "status.json", error)
                 update(DATA, {}, dict(collector_failure=True))
             t = now()
-            deadline = t.floor("5min") + pd.Timedelta("5min 10s")
+            deadline = next_attempt(started, t, retry)
             while not STOP.is_set() and not request.exists() and now() < deadline:
                 if mac and (deadline - now()).total_seconds() > 30:
                     try:

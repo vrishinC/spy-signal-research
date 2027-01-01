@@ -2,7 +2,7 @@
 
 import unittest
 import pandas as pd
-from src.forward_performance import assess, transition_summary, validate
+from src.forward_performance import assess, classification, transition_summary, validate
 
 
 def fixture():
@@ -51,6 +51,22 @@ class StrategyPanel(unittest.TestCase):
         self.assertAlmostEqual(report["Always long %"], report["Net %"])
         self.assertLess(report["Closed drawdown %"], 0)
         self.assertIsNone(report["Daily mean / SD"])
+
+    def test_controls_and_session_weights(self):
+        d = validate(fixture().assign(ret_1=[0.01, -0.01, 0.01, 0.01]))
+        report = assess(d)[0]
+        self.assertEqual(report["Momentum %"], report["Always long %"])
+        self.assertAlmostEqual(report["Reversal %"], 19 * (4 - 206 * 0.0003) / 100)
+        f = d.assign(
+            outcome=[1, 1, 1, 0], session=["a", "a", "a", "b"], probability_up=0.6
+        )
+        m = classification(f)
+        self.assertAlmostEqual(m["Precision"], 0.5)
+        self.assertAlmostEqual(m["Recall"], 1.0)
+        self.assertAlmostEqual(m["F1"], 2 / 3)
+        self.assertAlmostEqual(m["Calibration_error"], 0.1)
+        with self.assertRaises(ValueError):
+            classification(f.assign(outcome=2))
 
     def test_reject_bad_input(self):
         f = fixture()

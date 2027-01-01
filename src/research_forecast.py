@@ -9,13 +9,11 @@ from pathlib import Path
 
 import pandas as pd
 from direction_model import read_prices
-from .inference import inference_frame
 
 from .chart_patterns import patterns
 from .data_loader import validate_sessions
 from .live import LiveDataError, FrozenModel, make_forecast, market_state
 from .market_regimes import regimes
-from .optimize import predict_bundle
 from .providers.base_provider import Unavailable, fresh, now, stamp
 from .technical_indicators import indicators
 
@@ -79,24 +77,18 @@ def prices(rows, cutoff):
     return p
 
 
+def daily_benchmark():
+    return FrozenModel(ROOT / "runs/spy_optimization_001", require_prior=True)
+
+
 def issue(rows, snapshot, context, root=DATA):
     try:
         cutoff = now()
         p = prices(rows, cutoff)
-        service = FrozenModel(ROOT / "runs/spy_optimization_001")
+        service = daily_benchmark()
         tech = indicators(p).iloc[-1].dropna().to_dict()
         pat = patterns(p).iloc[-1]
         reg = regimes(p).iloc[-1]
-        model = service.bundle["probability_model"]
-        effects = {}
-        if model.get("estimator") is not None:
-            feat = inference_frame(p, service.bundle, cutoff)
-            last = feat.tail(1)
-            for c in feat:
-                effects[c] = float(
-                    predict_bundle(model, last)[0]
-                    - predict_bundle(model, last.assign(**{c: feat[c].median()}))[0]
-                )
         record = make_forecast(p, service.bundle, service.model_sha, now(), None)
         if not record["prospective_eligible"] or now() >= stamp(
             record["target_open_utc"]
@@ -104,16 +96,16 @@ def issue(rows, snapshot, context, root=DATA):
             raise Unavailable("outside prospective window")
         record.update(
             status="research_only",
+            artifact_path=str(service.artifact_path.relative_to(service.project)),
+            data_quality="Completed NYSE daily series",
             provider=rows[0]["provider"],
             snapshot=snapshot,
             cutoff=cutoff.isoformat(),
             indicators=tech,
             patterns=pat[pat == 1].index.tolist(),
             regimes=reg[reg == 1].index.tolist(),
-            explanation="Historical frequency only. No feature effects."
-            if record["model_is_constant_prior"]
-            else "Probability change relative to replacing one feature with its trailing median.",
-            sensitivity=effects,
+            explanation="Historical frequency only. No feature effects.",
+            sensitivity={},
             optional_context=context,
             series_sha256=hashlib.sha256(p.to_csv().encode()).hexdigest(),
         )

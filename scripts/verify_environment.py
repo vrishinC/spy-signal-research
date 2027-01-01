@@ -27,9 +27,7 @@ def check():
             or not role["developer_instructions"]
         ):
             raise RuntimeError(f"Incomplete agent definition {path.stem}")
-    prior = FrozenModel("runs/spy_optimization_001")
-    if prior.bundle["specification"]["selected_arm"] != "prior":
-        raise RuntimeError("Review local model override before using the prior")
+    FrozenModel("runs/spy_optimization_001", require_prior=True)
     print(
         f"Checked {len(locked)} dependency pins, {len(roles)} role files and the daily prior"
     )
