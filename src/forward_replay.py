@@ -78,7 +78,7 @@ def historical(table, frame, day, horizon, clock):
     return sorted(rows, key=lambda r: r["bar_end"])
 
 
-def simulate(rows, frame, clock, show_all=False):
+def simulate(rows, frame, clock, show_all=False, manage=False):
     """Consume a visible price prefix. Single long lot with a precommitted timed exit."""
     clock = stamp(clock)
     visible = frame.loc[:clock]
@@ -86,6 +86,7 @@ def simulate(rows, frame, clock, show_all=False):
     cash = 10000.0
     qty = 0
     order = None
+    sell_at = None
     events = []
     last = None
     history = []
@@ -115,6 +116,7 @@ def simulate(rows, frame, clock, show_all=False):
                         ),
                     )
                 if qty > 0:
+                    basis = px
                     cash -= qty * px * (1 + rule.cost)
                     events.append(
                         dict(
@@ -136,8 +138,9 @@ def simulate(rows, frame, clock, show_all=False):
                             detail="Missing eligible execution or insufficient capital",
                         )
                     )
-            if qty and t >= end:
-                if t != end or bar.volume <= 0:
+            exit_at = sell_at or end
+            if qty and t >= exit_at:
+                if t != exit_at or bar.volume <= 0 or not bar.close > 0:
                     raise ValueError("Missing liquid maturity mark. No exit assumed.")
                 cash += qty * bar.close * (1 - rule.cost)
                 events.append(
@@ -146,12 +149,22 @@ def simulate(rows, frame, clock, show_all=False):
                         kind="sell",
                         name="Simulated sell to close",
                         time=t.timestamp(),
-                        detail=f"Timed exit · {qty} SPY at {bar.close:.4f} less costs",
+                        detail=("Position rule" if sell_at else "Timed exit")
+                        + f" · {qty} SPY at {bar.close:.4f} less costs",
                     )
                 )
                 qty = 0
+                sell_at = None
                 order = None
                 last = None
+        if manage and qty and sell_at is None and t in by_time:
+            current = by_time[t]
+            action = equity(current, position=qty, basis=basis, cash=cash)
+            if show_all or action["signal"] != last:
+                events.append(event(current, action))
+            last = action["signal"]
+            if action["generated"]:
+                sell_at = min(t + STEP, end)
         if t in by_time and order is None:
             r = by_time[t]
             d = equity(r, cash=cash)
@@ -240,6 +253,10 @@ def render_forward(root, raw):
     if not steps:
         return
     show_all = st.checkbox("Show every forecast and decision")
+    manage = not actual and st.checkbox(
+        "Simulate position decisions",
+        help="Evaluate open SPY positions on later forecasts. Sell on the next completed mark or at scheduled maturity, whichever comes first.",
+    )
     speed = st.select_slider(
         "Playback speed", options=[1, 5, 10, 25, 50, 100], value=100
     )
@@ -307,7 +324,7 @@ def render_forward(root, raw):
                 return
             frame["available"] = frame.index
             rows = historical(table, frame, day, horizon, clock)
-            events, history = simulate(rows, frame, clock, show_all)
+            events, history = simulate(rows, frame, clock, show_all, manage)
         payload, _, _ = view((frame, [], [], "prior"), day, "5m", [], identity)
         allowed = transitions(rows)
         add_forecasts(payload, rows, markers=False)

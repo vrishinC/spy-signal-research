@@ -355,7 +355,9 @@ def filters(rows, defaults):
         high = st.slider("Experimental bull ≥", 51, 99, defaults["high"]) / 100
         markers = st.checkbox("Forecast markers", True)
         trades = st.selectbox(
-            "Paper events", [None, *STRATEGIES], format_func=lambda s: s or "Hidden"
+            "Simulated executions",
+            [None, *STRATEGIES],
+            format_func=lambda s: s or "Hidden",
         )
     visible = [r for r in rows if r["scope"] in scopes]
     return (
@@ -522,9 +524,22 @@ def _view(root, technical):
         last = str(f.index[-1].tz_convert(ET).date())
         if tf == "1W":
             first = str((start - pd.Timedelta(days=6)).date())
-        horizon, mode, all_rows, layers, cfg = fw.controls()
+        saved = fw.records(root, clock) if symbol == "SPY" else []
+        available = {
+            r["horizon"]
+            for r in saved
+            if first <= r["target_date"] <= last and stamp(r["target_end_utc"]) > clock
+        }
+        horizon, mode, all_rows, layers, cfg = fw.controls(available)
+        if not layers["Chart patterns"]:
+            patterns = []
+        if not layers["Technical indicators"]:
+            overlays = []
+            panels = [x for x in panels if x in ("Volume", "Probability")]
+        if not layers["ML forecasts"]:
+            panels = [x for x in panels if x != "Probability"]
         forward, rows = (
-            fw.context(root, clock, horizon) if symbol == "SPY" else ([], [])
+            fw.context(root, clock, horizon, saved) if symbol == "SPY" else ([], [])
         )
         features = (
             fw.current_features(root, f.index[-1])
@@ -582,9 +597,10 @@ def _view(root, technical):
                 raw=raw,
             )
             ta.add_sessions(payload, view, tf)
-            sig.add_forecasts(
-                payload, selected_rows, low, high, "Probability" in panels, markers
-            )
+            if layers["ML forecasts"]:
+                sig.add_forecasts(
+                    payload, selected_rows, low, high, "Probability" in panels, markers
+                )
             details = fw.annotate(
                 payload, selected_rows, all_rows, layers, cfg, low, high, rows, markers
             )
@@ -615,7 +631,7 @@ def _view(root, technical):
                         span != "Last 90 bars" or ev["time"] >= epoch(start)
                     ):
                         payload["events"].append(ev)
-            left, right = st.columns([3.55, 1.2], gap="medium")
+            left, right = st.columns([2.1, 1.15], gap="medium")
             with left:
                 payload["followLatest"] = mode == "Follow latest"
                 selected = tv_chart.render(
@@ -681,10 +697,12 @@ def _view(root, technical):
                 )
                 if symbol == "SPY":
                     st.caption("SELECTED FORECAST" if pick else "LATEST IN VIEW")
-                    summary(row, prior, prefs["timezone"])
+                    with st.expander(
+                        "Forecast details", expanded=horizon == "benchmark"
+                    ):
+                        summary(row, prior, prefs["timezone"])
                 else:
                     st.caption("QQQ is a comparison series. Forecasts belong to SPY.")
-                monitor(root, clock)
                 if symbol == "SPY":
                     prefix = (
                         features.loc[: stamp(row["bar_end"])]
@@ -692,6 +710,7 @@ def _view(root, technical):
                         else features
                     )
                     fw.intelligence(root, row, prefix, horizon, clock)
+                monitor(root, clock)
     if symbol == "SPY":
         fw.times(clock, row, rows[-1] if rows else None, view)
         with st.expander(
@@ -710,7 +729,7 @@ def _view(root, technical):
         inspect_pattern(f, raw, selected, rows, tf)
     if patterns:
         st.caption(
-            "Patterns reconstruct completed prices. Select a confirmation for the historical window, input availability and follow-through. The first 40 bars are warm-up."
+            "Patterns reconstruct completed prices. Select a confirmation for the historical window, input availability and follow-through. The detector warms up on the first 40 loaded bars, including earlier sessions."
         )
     if trades and symbol == "SPY":
         from .tv_portfolio import ledger

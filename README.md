@@ -34,6 +34,14 @@ Start with [installation](docs/INSTALLATION.md), [architecture](docs/ARCHITECTUR
 
 For the managed Mac, [open the dashboard](http://localhost:8501) and run `make status` from the linked checkout. See [deployment verification](reports/SERVICE_CUTOVER.md) for observed coverage and limits.
 
+## Forward forecasts and strategy replay
+
+Select **Prediction horizon** above the SPY chart to inspect saved 5, 15, 30 or 60-minute forecasts, the remaining session or the next regular session. The close-versus-open benchmark cannot trigger forward trades. A missing issue leaves the strategy matrix unavailable. An active issue indicates timing only and does not establish a predictive advantage.
+
+The matrix beside the chart shows equity and options decisions with rejection reasons. Expand **Forecast details** for the selected issue. Use **Layers** to toggle forecasts, indicators, patterns and equity or options signals. **Simulated executions** selects a separate paper portfolio. The chart gives probabilities a taller pane and skips pattern labels when no clear space remains.
+
+In **Historical Replay**, choose **Forward study** and **Reconstructed walk-forward**. Enable **Simulate position decisions** to evaluate an open SPY lot on later forecasts. A sale uses the next completed mark or scheduled maturity, whichever comes first. The default replay retains fixed exits. Reconstructed decisions never enter the paper ledger. Option screens require verified contracts and adequate simulated collateral.
+
 ## Managed Mac installation
 
 Open [OptionsSignal](http://localhost:8501/) and start with **System Health**. Run `make status` in the managed checkout. The separate LaunchAgents run a collector, a combined shadow and paper worker, and the localhost dashboard. Use the [operating guide](docs/OPERATIONS_AUDIT.md) before starting services or training a candidate. Running a second standalone watcher would create an independent archive.

@@ -44,6 +44,33 @@ class ForwardReplayChecks(unittest.TestCase):
         rows = historical(self.study, self.frame, self.day, "15m", clock)
         return rows, *simulate(rows, self.frame, clock)
 
+    def test_management_waits_for_next_mark(self):
+        rows = self.at(3)[0]
+        second = dict(
+            rows[0],
+            forecast_id="later",
+            bar_end=self.times[1],
+            issued_at_utc=self.times[1],
+            entry_utc=self.times[2],
+            target_end_utc=self.times[3] + pd.Timedelta("5min"),
+            price=101,
+            probability_up=0.2,
+        )
+        events, history = simulate(
+            rows + [second], self.frame, self.times[1], manage=True
+        )
+        self.assertEqual(history[-1]["shares"], 19)
+        self.assertEqual(events[-1]["name"], "SELL SPY · research")
+        _, history = simulate(rows + [second], self.frame, self.times[2], manage=True)
+        self.assertEqual(history[-1]["shares"], 0)
+        events, _ = simulate(
+            rows + [dict(second, probability_up=0.6)],
+            self.frame,
+            self.times[1],
+            manage=True,
+        )
+        self.assertEqual(events[-1]["name"], "HOLD · research")
+
     def test_issue_fill_exit(self):
         rows, events, history = self.at(0)
         self.assertNotIn("exit_price", rows[0])

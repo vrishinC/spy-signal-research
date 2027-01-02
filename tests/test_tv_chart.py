@@ -116,7 +116,13 @@ class ChartContractTests(unittest.TestCase):
     def test_incremental_updates_gaps_zoom_and_dst(self):
         script = """
             const assert = require("node:assert/strict");
-            const {viewport, reconcile, style, timeLabels} = require("./chart.js");
+            const {viewport, reconcile, style, timeLabels, labelLane, paneWeight} = require("./chart.js");
+            const occupied = [[5, 160, 14], [25, 170, 32]];
+            assert.equal(labelLane(occupied, 15, 180, 5, 100), 50);
+            assert.equal(labelLane(occupied, 15, 180, 5, 50), undefined);
+            assert.equal(labelLane(occupied, 180, 260, 5, 100), 14);
+            assert.ok(paneWeight("Forward probability · abc") > paneWeight("Volume"));
+            assert.ok(paneWeight("price") > paneWeight("Probability"));
             let calls = [];
             const series = {
                 update: row => calls.push(["update", row]),

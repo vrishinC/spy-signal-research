@@ -8,11 +8,36 @@ from unittest.mock import patch
 import pandas as pd
 from src import forward_archive as archive
 from src.forward_signals import transitions, equity, Config, KINDS
-from src.forward_ui import annotate
+from src.forward_ui import annotate, decision_table
 from src.tv_chart import prepare
 
 
 class Research(unittest.TestCase):
+    def test_decisions_require_matching_issue(self):
+        t = pd.Timestamp("2027-01-04T14:40Z")
+        row = dict(
+            scope="Forward",
+            horizon="15m",
+            issued_at_utc=t,
+            decision=dict(
+                status="Research signal generated",
+                signal="BUY_SPY",
+                generated=True,
+                reason="fixture",
+            ),
+        )
+        for h, at in [("benchmark", t), ("30m", t), ("15m", t - pd.Timedelta("1s"))]:
+            self.assertTrue(
+                all(
+                    d["Eligibility"] == "Unavailable"
+                    for d in decision_table(row, h, at)
+                )
+            )
+        table = decision_table(row, "15m", t)
+        self.assertEqual(len(table), 12)
+        self.assertEqual(table[0]["Signal"], "BUY SPY")
+        self.assertEqual(table[-1]["Eligibility"], "Unavailable")
+
     def test_causal_transitions(self):
         times = pd.date_range("2027-01-04T14:35:00Z", periods=8, freq="5min")
         rows = [

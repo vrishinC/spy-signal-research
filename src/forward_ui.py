@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-from .forward_signals import HORIZONS, transitions, Config, event, equity
+from .forward_signals import HORIZONS, transitions, Config, event
 from .forward_archive import artifacts, records
 from .forward_features import build, regime, evidence, regime_table
 from .providers.base_provider import stamp
@@ -27,9 +27,14 @@ def local(t):
     return stamp(t).tz_convert(ET).strftime("%b %d %H:%M:%S") if t else "—"
 
 
-def controls():
+def controls(available=()):
     a, b, c = st.columns([2, 2, 1.4], vertical_alignment="bottom")
-    horizon = a.selectbox("Prediction horizon", list(LABELS), format_func=LABELS.get)
+    horizon = a.selectbox(
+        "Prediction horizon",
+        list(LABELS),
+        key="spy_prediction_horizon",
+        format_func=lambda h: LABELS[h] + (" · active issue" if h in available else ""),
+    )
     mode = b.selectbox("Selection", ["Follow latest", "Inspect historical forecast"])
     with c.popover("Layers", use_container_width=True):
         all_rows = st.checkbox("Every recorded forecast and signal", False)
@@ -43,7 +48,10 @@ def controls():
                 ("Options buys", True),
                 ("Options sells", True),
                 ("Option spreads", True),
-                ("Technical signals", True),
+                ("ML forecasts", True),
+                ("Technical indicators", True),
+                ("Chart patterns", True),
+                ("Options signals", True),
                 ("Historical outcomes", False),
                 ("Ineligible opportunities", False),
                 ("Regime background", False),
@@ -65,10 +73,11 @@ def controls():
     )
 
 
-def context(root, clock, horizon):
+def context(root, clock, horizon, forward=None):
     from .tv_ml import records as original
 
-    forward = records(root, clock)
+    if forward is None:
+        forward = records(root, clock)
     if any(
         not 0 <= r["probability_up"] <= 1 or not 0 <= r["baseline_probability"] <= 1
         for r in forward
@@ -151,7 +160,7 @@ def annotate(payload, rows, all_rows, flags, cfg, low, high, source, markers):
         payload["events"] = [
             e for e in payload["events"] if e["id"] not in ids or e["id"] in allowed
         ]
-    if not flags["Technical signals"]:
+    if not flags.get("Chart patterns", flags.get("Technical signals", True)):
         payload["events"] = [e for e in payload["events"] if e["kind"] != "pattern"]
         payload["zones"] = []
     if flags.get("Support and resistance zones"):
@@ -216,7 +225,7 @@ def annotate(payload, rows, all_rows, flags, cfg, low, high, source, markers):
                 if d["signal"].startswith("SELL")
                 else "Options buys"
             )
-            if not flags[layer]:
+            if not flags[layer] or (i and not flags.get("Options signals", True)):
                 continue
             if not d["generated"] and not flags["Ineligible opportunities"]:
                 continue
@@ -249,32 +258,81 @@ def bands(payload, features):
     payload["regimeBands"] = blocks
 
 
+def decision_table(row, horizon, as_of):
+    from .forward_options import PLANS
+
+    active = (
+        row
+        and row.get("scope") == "Forward"
+        and row.get("horizon") == horizon
+        and issue(row) <= as_of
+    )
+    if not active:
+        row = {}
+    reason = (
+        "Select a forward horizon"
+        if horizon not in HORIZONS
+        else "No saved issue in view"
+    )
+    d = row.get("decision", {})
+    options = {item["signal"]: item for item in row.get("options", [])}
+    data = []
+    for name in ("BUY_SPY", "SELL_SPY", "HOLD", "EXIT", *PLANS):
+        if name in PLANS:
+            item = options.get(name)
+        elif name == "BUY_SPY" or name == d.get("signal"):
+            item = d
+        else:
+            item = {
+                "status": "Ineligible",
+                "reason": "No open SPY position in flat trial",
+            }
+        if not active:
+            item = {"status": "Unavailable", "reason": reason}
+        elif not item:
+            item = {"status": "Unavailable", "reason": "Decision missing from archive"}
+        signal = item.get("signal", "—") if item.get("generated") or item is d else "—"
+        data.append(
+            {
+                "Strategy": name.replace("_", " ").title().replace("Spy", "SPY"),
+                "Eligibility": item["status"].replace(
+                    "Research signal generated", "Eligible"
+                ),
+                "Signal": signal.replace("_", " "),
+                "Reason": item["reason"],
+            }
+        )
+    return data
+
+
 def intelligence(root, row, features, horizon, as_of):
-    from .forward_options import evaluate, render_options
+    from .forward_options import render_options
 
     active = row if row and horizon in HORIZONS else None
-    d = active["decision"] if active else equity({})
-    options = active.get("options", []) if active else evaluate(root, {})
-    st.markdown("**Strategy intelligence**")
-    st.caption(d["signal"].replace("_", " ") + " · " + d["reason"])
-    if active and stamp(active["target_end_utc"]) <= as_of:
-        st.caption("Historical decision · expired")
-    with st.popover("Compare strategies", use_container_width=True):
+    options = active.get("options", []) if active else []
+    st.markdown("**Strategy decisions**")
+    if active:
+        expired = stamp(active["target_end_utc"]) <= as_of
         st.caption(
-            "Independent $10,000 trial · starts flat · no short shares. Each opportunity is screened separately. No fills in this view."
+            f"{LABELS[horizon]} · {'Expired' if expired else 'Saved trial'} · evaluated {local(issue(active))} ET"
         )
-        for side in ("BUY_SPY", "SELL_SPY", "HOLD", "NO_TRADE"):
-            st.write(
-                side.replace("_", " "),
-                d["status"]
-                if d["signal"] == side
-                else "Ineligible · no open long"
-                if side in ("SELL_SPY", "HOLD")
-                else "Awaiting confirmation",
-            )
-        for option in options:
-            st.write(option["signal"].replace("_", " "))
-            st.caption(option["status"] + " · " + option["reason"])
+        p = active["probability_up"]
+        st.write(
+            f"SPY ↑ {pct(p)} · ↓ / flat {pct(1 - p)} · expected {pct(active.get('expected_return'))}"
+        )
+        st.caption(
+            "Independent $10,000 flat trials · SPY return applies to the underlying only."
+        )
+    else:
+        st.caption(
+            f"{LABELS[horizon]} · ABSTAIN · no forward evaluation, probability or return"
+        )
+    st.dataframe(
+        decision_table(active, horizon, as_of),
+        hide_index=True,
+        width="stretch",
+        height=460,
+    )
     if any(x["generated"] for x in options):
         render_options(options)
     if not features.empty:

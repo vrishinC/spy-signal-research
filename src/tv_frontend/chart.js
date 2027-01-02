@@ -59,8 +59,20 @@ function viewport(range, previous, next) {
   return {from: range.from + offset, to: range.to + offset};
 }
 
+function labelLane(placed, left, right, top, height) {
+  const base = Math.max(14, top - 6);
+  return [base, base - 18, base + 18, base - 36, base + 36].find(y =>
+    y >= 14 && y <= height - 5 && !placed.some(([l, r, t]) =>
+      Math.abs(t - y) < 18 && left < r + 8 && right + 8 > l));
+}
+
+function paneWeight(name) {
+  if (name === "price") return 3.2;
+  return /probab/i.test(name) ? 1.65 : 1;
+}
+
 if (typeof module !== "undefined") {
-  module.exports = {timeLabels, style, reconcile, viewport};
+  module.exports = {timeLabels, style, reconcile, viewport, labelLane, paneWeight};
 } else {
   connect();
 }
@@ -172,14 +184,18 @@ function connect() {
       ctx.fillStyle = ctx.strokeStyle = zone.color || "#b297ff";
       ctx.globalAlpha = 0.10; ctx.fill();
       ctx.globalAlpha = 0.8; ctx.stroke();
-      const left = Math.max(5, a), labelY = Math.max(13, top - 6);
-      const labelWidth = ctx.measureText(zone.label).width;
-      if (zone.label && left + labelWidth < width && !labelsAt.some(([l,r,t]) =>
-          Math.abs(t - labelY) < 15 && left < r && left + labelWidth > l)) {
-        ctx.globalAlpha = 1;
-        ctx.fillText(zone.label, left, labelY);
-        labelsAt.push([left, left + labelWidth, labelY]);
-      }
+      if (!zone.label || Math.max(bottom, base) < 0 || Math.min(top, tail) > height) continue;
+      const left = Math.max(5, a), right = left + ctx.measureText(zone.label).width;
+      if (right > width - 5) continue;
+      const labelY = labelLane(labelsAt, left, right, top, height);
+      if (labelY !== undefined) labelsAt.push([left, right, labelY, zone]);
+    }
+    ctx.globalAlpha = 1;
+    for (const [left, right, y, zone] of labelsAt) {
+      ctx.fillStyle = "#0a101aed";
+      ctx.fillRect(left - 3, y - 12, right - left + 6, 16);
+      ctx.fillStyle = zone.color || "#b297ff";
+      ctx.fillText(zone.label, left, y);
     }
   }
 
@@ -497,7 +513,7 @@ function connect() {
       s.data = rows;
     });
     timeline = [...times].sort((a,b) => a-b);
-    if (rebuild) chart.panes().forEach((pane,i) => pane.setStretchFactor(i ? 1 : 3.2));
+    if (rebuild) chart.panes().forEach((pane,i) => pane.setStretchFactor(paneWeight(panes[i])));
     size();
     const preserved = viewport(range, previous, timeline);
     if (needsReset || !preserved) reset();
